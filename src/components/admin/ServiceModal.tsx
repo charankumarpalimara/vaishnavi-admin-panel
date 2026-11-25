@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import { X, Upload, AlertCircle, Sparkles } from "lucide-react";
 import { ServiceItem, ServiceCategory } from "@/types";
+import { compressImageFile } from "@/utils/imageCompressor";
 
 export interface ServiceModalProps {
   isOpen: boolean;
@@ -90,7 +91,7 @@ export function ServiceModal({
 
   if (!isOpen) return null;
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -99,22 +100,29 @@ export function ServiceModal({
       return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
-      setFormError("Image size must be less than 5MB");
+    if (file.size > 10 * 1024 * 1024) {
+      setFormError("Image size must be less than 10MB");
       return;
     }
 
     setImageFileName(file.name);
     setFormError("");
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const result = event.target?.result as string;
-      if (result) {
-        setImage(result);
+    try {
+      const optimizedDataUrl = await compressImageFile(file, 1200, 1200, 0.85);
+      if (optimizedDataUrl) {
+        setImage(optimizedDataUrl);
       }
-    };
-    reader.readAsDataURL(file);
+    } catch {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const result = event.target?.result as string;
+        if (result) {
+          setImage(result);
+        }
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   const handleRemoveImage = () => {

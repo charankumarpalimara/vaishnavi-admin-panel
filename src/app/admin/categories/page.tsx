@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useRef } from "react";
-import Link from "next/link";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import {
   Layers,
   Sparkles,
@@ -9,7 +8,6 @@ import {
   Search,
   Edit2,
   Trash2,
-  ArrowRight,
   Award,
   CheckCircle2,
   X,
@@ -25,11 +23,28 @@ import {
   Flower2,
   Gem,
   Upload,
-  ExternalLink,
+  RefreshCw,
+  Loader2,
 } from "lucide-react";
 import { useAdmin } from "../AdminContext";
 import { ServiceCategory } from "@/types";
 import { DataTable, ColumnDef } from "@/components/ui";
+import {
+  categoriesApiService,
+  mapBackendToServiceCategory,
+  CreateCategoryPayload,
+  UpdateCategoryPayload,
+} from "@/services/categories.service";
+import { compressImageFile } from "@/utils/imageCompressor";
+
+interface PaginationMeta {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPrevPage: boolean;
+}
 
 // Icon selector options
 const AVAILABLE_ICONS = [
@@ -55,15 +70,29 @@ const getCategoryIconComponent = (iconName?: string) => {
 };
 
 export default function CategoriesManagementPage() {
-  const { categories, services, addCategory, updateCategory, deleteCategory } =
-    useAdmin();
+  const { services } = useAdmin();
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [badgeFilter, setBadgeFilter] = useState("all");
+  // Categories & Loading State
+  const [categoriesList, setCategoriesList] = useState<ServiceCategory[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(8);
+  const [paginationMeta, setPaginationMeta] = useState<PaginationMeta>({
+    page: 1,
+    limit: 8,
+    total: 0,
+    totalPages: 1,
+    hasNextPage: false,
+    hasPrevPage: false,
+  });
+
+  // Search & Filter
+  const [searchQuery, setSearchQuery] = useState("");
+  const [badgeFilter, setBadgeFilter] = useState("all");
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -79,7 +108,52 @@ export default function CategoriesManagementPage() {
   const [formError, setFormError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Delete Confirmation State
+  const [categoryToDelete, setCategoryToDelete] = useState<ServiceCategory | null>(null);
+
+  // Fetch Categories using external categoriesApiService
+  const loadCategories = useCallback(async (page: number, limit: number) => {
+    setIsLoading(true);
+    setFetchError(null);
+
+    try {
+      const response = await categoriesApiService.getCategories({
+        page,
+        limit,
+        all: true,
+      });
+
+      if (response.success && Array.isArray(response.data)) {
+        const mapped = response.data.map(mapBackendToServiceCategory);
+        setCategoriesList(mapped);
+
+        if (response.meta?.pagination) {
+          setPaginationMeta(response.meta.pagination);
+        } else {
+          setPaginationMeta({
+            page,
+            limit,
+            total: mapped.length,
+            totalPages: Math.ceil(mapped.length / limit) || 1,
+            hasNextPage: false,
+            hasPrevPage: page > 1,
+          });
+        }
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Network error fetching categories";
+      setFetchError(msg);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  // Initial and reactive fetch on page / pageSize change
+  useEffect(() => {
+    loadCategories(currentPage, pageSize);
+  }, [loadCategories, currentPage, pageSize]);
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -88,22 +162,30 @@ export default function CategoriesManagementPage() {
       return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
-      setFormError("Image size should be less than 5MB");
+    if (file.size > 10 * 1024 * 1024) {
+      setFormError("Image size should be less than 10MB");
       return;
     }
 
     setImageFileName(file.name);
     setFormError("");
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const result = event.target?.result as string;
-      if (result) {
-        setFormImage(result);
+    try {
+      const optimizedDataUrl = await compressImageFile(file, 1200, 1200, 0.85);
+      if (optimizedDataUrl) {
+        setFormImage(optimizedDataUrl);
       }
-    };
-    reader.readAsDataURL(file);
+    } catch {
+      // Fallback to raw reader if compressor fails
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const result = event.target?.result as string;
+        if (result) {
+          setFormImage(result);
+        }
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   const handleRemoveImage = () => {
@@ -114,14 +196,9 @@ export default function CategoriesManagementPage() {
     }
   };
 
-  // Delete Confirmation State
-  const [categoryToDelete, setCategoryToDelete] = useState<ServiceCategory | null>(
-    null
-  );
-
   // Derive stats per category
   const categoriesWithStats = useMemo(() => {
-    return categories.map((cat) => {
+    return categoriesList.map((cat) => {
       const catServices = services.filter((s) => s.categoryId === cat.id);
       const count = catServices.length;
       const prices = catServices.map((s) => s.price);
@@ -141,9 +218,9 @@ export default function CategoriesManagementPage() {
         sampleServices: catServices.slice(0, 3).map((s) => s.title),
       };
     });
-  }, [categories, services]);
+  }, [categoriesList, services]);
 
-  // Filtered categories
+  // Filtered categories (for search & badge filter)
   const filteredCategories = useMemo(() => {
     return categoriesWithStats.filter((cat) => {
       const matchesSearch =
@@ -161,16 +238,10 @@ export default function CategoriesManagementPage() {
     });
   }, [categoriesWithStats, searchQuery, badgeFilter]);
 
-  // Paginated categories for card view
-  const paginatedCards = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return filteredCategories.slice(start, start + pageSize);
-  }, [filteredCategories, currentPage, pageSize]);
-
   // Overall KPI stats
-  const totalCategoriesCount = categories.length;
+  const totalCategoriesCount = paginationMeta.total || categoriesList.length;
   const totalServicesCount = services.length;
-  const badgedCount = categories.filter((c) => Boolean(c.badge)).length;
+  const badgedCount = categoriesList.filter((c) => Boolean(c.badge)).length;
   const topCategory = useMemo(() => {
     if (categoriesWithStats.length === 0) return null;
     return [...categoriesWithStats].sort(
@@ -209,39 +280,61 @@ export default function CategoriesManagementPage() {
     setIsModalOpen(true);
   };
 
-  const handleSaveCategory = (e: React.FormEvent) => {
+  // Submit Create or Edit via categoriesApiService
+  const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) {
       setFormError("Please enter a category name");
       return;
     }
 
-    if (modalMode === "create") {
-      addCategory({
-        name: formName.trim(),
-        badge: formBadge.trim() || undefined,
-        description:
-          formDescription.trim() ||
-          `Specialized salon & bridal services by Anusha in Bahadurpally.`,
-        image: formImage || undefined,
-        iconName: "Sparkles",
-      });
-    } else if (modalMode === "edit" && editingId) {
-      updateCategory(editingId, {
-        name: formName.trim(),
-        badge: formBadge.trim() || undefined,
-        description: formDescription.trim(),
-        image: formImage || undefined,
-      });
-    }
+    setIsSubmitting(true);
+    setFormError("");
 
-    setIsModalOpen(false);
+    try {
+      if (modalMode === "create") {
+        const payload: CreateCategoryPayload = {
+          name: formName.trim(),
+          badge: formBadge.trim() || undefined,
+          description:
+            formDescription.trim() ||
+            "Specialized salon & bridal services by Vaishnavi in Hyderabad.",
+          imageUrl:
+            formImage ||
+            "https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=600&q=80",
+          iconKey: "sparkles",
+        };
+        await categoriesApiService.createCategory(payload);
+      } else if (modalMode === "edit" && editingId) {
+        const payload: UpdateCategoryPayload = {
+          name: formName.trim(),
+          badge: formBadge.trim() || undefined,
+          description: formDescription.trim(),
+          imageUrl: formImage || undefined,
+        };
+        await categoriesApiService.updateCategory(editingId, payload);
+      }
+
+      setIsModalOpen(false);
+      await loadCategories(currentPage, pageSize);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Error saving category";
+      setFormError(msg);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleConfirmDelete = () => {
-    if (categoryToDelete) {
-      deleteCategory(categoryToDelete.id);
+  // Delete via categoriesApiService
+  const handleConfirmDelete = async () => {
+    if (!categoryToDelete) return;
+
+    try {
+      await categoriesApiService.deleteCategory(categoryToDelete.id);
       setCategoryToDelete(null);
+      await loadCategories(currentPage, pageSize);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Error deleting category");
     }
   };
 
@@ -251,52 +344,53 @@ export default function CategoriesManagementPage() {
       key: "name",
       header: "Category",
       sortable: true,
+      sortValue: (cat) => cat.name,
       render: (cat) => {
         const IconComponent = getCategoryIconComponent(cat.iconName);
         return (
           <div className="flex items-center gap-3">
-            {cat.image ? (
-              <div className="w-10 h-10 rounded-md overflow-hidden bg-stone-100 shrink-0 border border-stone-200">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
+            <div className="relative w-12 h-12 rounded-md overflow-hidden bg-stone-100 border border-stone-200/80 shrink-0">
+              {cat.image ? (
+                // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={cat.image}
                   alt={cat.name}
                   className="w-full h-full object-cover"
                 />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-[#581c3c]">
+                  <IconComponent className="w-5 h-5" />
+                </div>
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="font-medium text-stone-900 text-xs sm:text-sm">
+                  {cat.name}
+                </span>
+                {cat.badge && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                    <Sparkle className="w-2.5 h-2.5 text-amber-600 fill-amber-500" />
+                    <span>{cat.badge}</span>
+                  </span>
+                )}
               </div>
-            ) : (
-              <div className="w-10 h-10 rounded-md bg-[#581c3c]/10 text-[#581c3c] flex items-center justify-center shrink-0 border border-[#581c3c]/15">
-                <IconComponent className="w-4 h-4" />
-              </div>
-            )}
-            <div>
-              <div className="font-medium text-stone-900 text-xs sm:text-sm">
-                {cat.name}
-              </div>
-              <div className="text-[11px] text-stone-400 font-mono font-normal">
-                id: {cat.id}
-              </div>
+              <p className="text-xs text-stone-500 truncate max-w-xs font-normal mt-0.5">
+                {cat.description}
+              </p>
             </div>
           </div>
         );
       },
     },
     {
-      key: "description",
-      header: "Description",
-      render: (cat) => (
-        <span className="text-xs text-stone-600 line-clamp-2 max-w-sm font-normal">
-          {cat.description}
-        </span>
-      ),
-    },
-    {
       key: "badge",
-      header: "Spotlight Badge",
+      header: "Badge",
       sortable: true,
+      sortValue: (cat) => cat.badge || "",
       render: (cat) =>
         cat.badge ? (
-          <span className="text-xs px-2.5 py-1 rounded-md font-medium inline-flex items-center gap-1 bg-amber-50 text-amber-800 border border-amber-200">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
             <Sparkle className="w-3 h-3 text-amber-600 fill-amber-500" />
             <span>{cat.badge}</span>
           </span>
@@ -304,21 +398,6 @@ export default function CategoriesManagementPage() {
           <span className="text-xs text-stone-400 font-normal">Standard</span>
         ),
     },
-    // {
-    //   key: "servicesCount",
-    //   header: "Services",
-    //   sortable: true,
-    //   sortValue: (cat) => cat.servicesCount,
-    //   render: (cat) => (
-    //     <Link
-    //       href={`/admin/services?category=${cat.id}`}
-    //       className="inline-flex items-center gap-1.5 text-xs font-medium text-[#581c3c] hover:underline"
-    //     >
-    //       <span>{cat.servicesCount} offerings</span>
-    //       <ArrowRight className="w-3 h-3" />
-    //     </Link>
-    //   ),
-    // },
     {
       key: "actions",
       header: "Actions",
@@ -361,15 +440,44 @@ export default function CategoriesManagementPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleOpenCreateModal}
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#581c3c] hover:bg-[#481430] text-white text-xs sm:text-sm font-medium rounded-md shadow-2xs transition-colors cursor-pointer self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add New Category</span>
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => loadCategories(currentPage, pageSize)}
+            disabled={isLoading}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer disabled:opacity-50"
+            title="Refresh categories from backend"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
+            <span>Refresh</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenCreateModal}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#581c3c] hover:bg-[#481430] text-white text-xs sm:text-sm font-medium rounded-md shadow-2xs transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add New Category</span>
+          </button>
+        </div>
       </div>
+
+      {/* Network Error Banner */}
+      {fetchError && (
+        <div className="p-3 bg-rose-50 border border-rose-200 rounded-md text-rose-800 text-xs flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{fetchError}</span>
+          </div>
+          <button
+            onClick={() => loadCategories(currentPage, pageSize)}
+            className="underline font-medium hover:text-rose-950"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* KPI Stats Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -382,7 +490,7 @@ export default function CategoriesManagementPage() {
             {totalCategoriesCount}
           </div>
           <div className="text-xs sm:text-sm text-stone-500 mt-1 font-normal">
-            Catalog sections
+            Live in MongoDB database
           </div>
         </div>
 
@@ -426,7 +534,7 @@ export default function CategoriesManagementPage() {
         </div>
       </div>
 
-      {/* Search & Badge Filter Toolbar (Clean, unboxed) */}
+      {/* Search & Badge Filter Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         {/* Search */}
         <div className="relative flex-1 max-w-md">
@@ -437,7 +545,6 @@ export default function CategoriesManagementPage() {
             value={searchQuery}
             onChange={(e) => {
               setSearchQuery(e.target.value);
-              setCurrentPage(1);
             }}
             className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-white border border-stone-200 rounded-md focus:outline-none focus:border-[#581c3c] font-normal transition-colors"
           />
@@ -449,7 +556,6 @@ export default function CategoriesManagementPage() {
             value={badgeFilter}
             onChange={(e) => {
               setBadgeFilter(e.target.value);
-              setCurrentPage(1);
             }}
             className="text-xs sm:text-sm py-2 px-3 bg-white border border-stone-200 rounded-md text-stone-700 focus:outline-none focus:border-[#581c3c] cursor-pointer"
           >
@@ -460,22 +566,38 @@ export default function CategoriesManagementPage() {
         </div>
       </div>
 
-      {/* Categories Table with Reusable Pagination */}
-      <DataTable
-        data={filteredCategories}
-        columns={columns}
-        keyExtractor={(cat) => cat.id}
-        emptyTitle="No categories found"
-        emptyDescription="Try clearing your search query or changing the badge filter."
-        pagination={{
-          currentPage,
-          pageSize,
-          totalItems: filteredCategories.length,
-          onPageChange: setCurrentPage,
-          onPageSizeChange: setPageSize,
-          pageSizeOptions: [5, 8, 12, 24],
-        }}
-      />
+      {/* Categories Table with Live Backend Pagination */}
+      <div className="relative">
+        {isLoading && (
+          <div className="absolute inset-0 z-10 bg-white/70 backdrop-blur-[1px] flex items-center justify-center rounded-md">
+            <div className="flex items-center gap-2 text-sm text-[#581c3c] font-medium">
+              <Loader2 className="w-5 h-5 animate-spin" />
+              <span>Loading categories from server...</span>
+            </div>
+          </div>
+        )}
+
+        <DataTable
+          data={filteredCategories}
+          columns={columns}
+          keyExtractor={(cat) => cat.id}
+          emptyTitle="No categories found"
+          emptyDescription="Try clearing your search query or changing the badge filter."
+          pagination={{
+            currentPage: paginationMeta.page,
+            pageSize: paginationMeta.limit,
+            totalItems: paginationMeta.total,
+            onPageChange: (newPage) => {
+              setCurrentPage(newPage);
+            },
+            onPageSizeChange: (newLimit) => {
+              setPageSize(newLimit);
+              setCurrentPage(1);
+            },
+            pageSizeOptions: [5, 8, 12, 24],
+          }}
+        />
+      </div>
 
       {/* Add / Edit Category Modal */}
       {isModalOpen && (
@@ -534,8 +656,16 @@ export default function CategoriesManagementPage() {
 
                 <div>
                   <label className="block text-xs font-medium text-stone-700 mb-1.5">
-                    Category Image
+                    Category Image URL or Upload
                   </label>
+
+                  <input
+                    type="text"
+                    placeholder="https://... or upload below"
+                    value={formImage}
+                    onChange={(e) => setFormImage(e.target.value)}
+                    className="w-full px-3 py-2 text-xs sm:text-sm bg-stone-50 border border-stone-200 rounded-md focus:outline-none focus:border-[#581c3c] mb-2"
+                  />
 
                   {/* Hidden File Input */}
                   <input
@@ -559,7 +689,7 @@ export default function CategoriesManagementPage() {
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-medium text-stone-900 truncate">
-                          {imageFileName || "Category image uploaded"}
+                          {imageFileName || "Category image URL preview"}
                         </p>
                         <p className="text-[11px] text-stone-400 font-normal mt-0.5">
                           Image ready to save with category
@@ -570,7 +700,7 @@ export default function CategoriesManagementPage() {
                             onClick={() => fileInputRef.current?.click()}
                             className="text-[11px] font-medium text-[#581c3c] hover:underline cursor-pointer"
                           >
-                            Change Image
+                            Upload Local File
                           </button>
                           <span className="text-stone-300">•</span>
                           <button
@@ -578,7 +708,7 @@ export default function CategoriesManagementPage() {
                             onClick={handleRemoveImage}
                             className="text-[11px] font-medium text-rose-600 hover:underline cursor-pointer"
                           >
-                            Remove Image
+                            Remove
                           </button>
                         </div>
                       </div>
@@ -622,15 +752,18 @@ export default function CategoriesManagementPage() {
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
+                  disabled={isSubmitting}
                   className="px-4 py-2 rounded-md border border-stone-200 text-stone-700 text-xs sm:text-sm font-medium hover:bg-stone-100 transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-md bg-[#581c3c] hover:bg-[#481430] text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer shadow-2xs"
+                  disabled={isSubmitting}
+                  className="px-4 py-2 rounded-md bg-[#581c3c] hover:bg-[#481430] text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer shadow-2xs flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  {modalMode === "create" ? "Create Category" : "Save Changes"}
+                  {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{modalMode === "create" ? "Create Category" : "Save Changes"}</span>
                 </button>
               </div>
             </form>
@@ -651,7 +784,7 @@ export default function CategoriesManagementPage() {
                   Delete Category &quot;{categoryToDelete.name}&quot;?
                 </h3>
                 <p className="text-xs text-stone-500 font-normal mt-0.5">
-                  This action removes the category from your catalog navigation.
+                  This action removes the category from the database catalog.
                 </p>
               </div>
             </div>
@@ -666,7 +799,7 @@ export default function CategoriesManagementPage() {
                     ).length
                   }
                 </span>{" "}
-                services assigned to this category. Deleting it will keep the services in your catalog, but their category tag may need updating.
+                services assigned to this category.
               </div>
             )}
 

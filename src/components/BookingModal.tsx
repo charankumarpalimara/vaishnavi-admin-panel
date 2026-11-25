@@ -1,9 +1,24 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useMemo } from "react";
-import { X, MapPin, Phone, User, MessageCircle, CheckCircle, CheckCircle2, Home, Building2, ChevronRight, ArrowLeft, AlertCircle } from "lucide-react";
+import {
+  X,
+  MapPin,
+  Phone,
+  User,
+  MessageCircle,
+  CheckCircle,
+  CheckCircle2,
+  Home,
+  Building2,
+  ChevronRight,
+  ArrowLeft,
+  AlertCircle,
+  Loader2,
+} from "lucide-react";
 import { BUSINESS_INFO } from "@/data/servicesData";
 import { CartItem } from "@/types";
+import { scheduleApiService, DateAvailabilityResponse } from "@/services/schedule.service";
 
 interface BookingModalProps {
   isOpen: boolean;
@@ -12,23 +27,13 @@ interface BookingModalProps {
   onBookingComplete?: () => void;
 }
 
-const TIME_SLOTS = [
-  { label: "08:00 AM - 10:00 AM", period: "Morning" },
-  { label: "10:00 AM - 12:00 PM", period: "Morning" },
-  { label: "12:00 PM - 02:00 PM", period: "Afternoon" },
-  { label: "02:00 PM - 04:00 PM", period: "Afternoon" },
-  { label: "04:00 PM - 06:00 PM", period: "Evening" },
-  { label: "06:00 PM - 08:30 PM", period: "Evening" },
-];
-
-const WEEKDAY_NAMES = [
-  "Sunday",
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
+const DEFAULT_TIME_SLOTS = [
+  { label: "08:00 AM - 10:00 AM", period: "Morning", isAvailable: true },
+  { label: "10:00 AM - 12:00 PM", period: "Morning", isAvailable: true },
+  { label: "12:00 PM - 02:00 PM", period: "Afternoon", isAvailable: true },
+  { label: "02:00 PM - 04:00 PM", period: "Afternoon", isAvailable: true },
+  { label: "04:00 PM - 06:00 PM", period: "Evening", isAvailable: true },
+  { label: "06:00 PM - 08:30 PM", period: "Evening", isAvailable: true },
 ];
 
 export const BookingModal: React.FC<BookingModalProps> = ({
@@ -42,28 +47,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   // Form State
   const [selectedDateOption, setSelectedDateOption] = useState<"today" | "tomorrow" | "custom">("today");
   const [customDate, setCustomDate] = useState("");
-  const [selectedSlot, setSelectedSlot] = useState(TIME_SLOTS[1].label);
+  const [selectedSlot, setSelectedSlot] = useState(DEFAULT_TIME_SLOTS[1].label);
 
-  // Synchronized admin weekly slots & blocked dates
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const [weeklySlots, setWeeklySlots] = useState<any[] | null>(null);
-  const [blockedDates, setBlockedDates] = useState<string[]>([]);
+  // Live Date-wise Free Slots from Backend API
+  const [dateAvailability, setDateAvailability] = useState<DateAvailabilityResponse | null>(null);
+  const [isLoadingSlots, setIsLoadingSlots] = useState(false);
 
-  useEffect(() => {
-    try {
-      const storedWeekly = localStorage.getItem("vaishnavi_admin_weekly_slots");
-      if (storedWeekly) {
-        setWeeklySlots(JSON.parse(storedWeekly));
-      }
-      const storedBlocked = localStorage.getItem("vaishnavi_admin_blocked_dates");
-      if (storedBlocked) {
-        setBlockedDates(JSON.parse(storedBlocked));
-      }
-    } catch {
-      // ignore
-    }
-  }, [isOpen]);
-  
+  // Form Fields
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [altPhone, setAltPhone] = useState("");
@@ -77,150 +67,75 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [isConfirmed, setIsConfirmed] = useState(false);
   const [confirmedId, setConfirmedId] = useState("");
 
-  const handleConfirmAndSave = () => {
-    const newId = `VB-${Math.floor(100 + Math.random() * 900)}`;
-    const newRecord = {
-      id: newId,
-      clientName: fullName,
-      phone: phone,
-      altPhone: altPhone || undefined,
-      serviceType: serviceType,
-      address:
-        serviceType === "home"
-          ? `Flat ${flatNo}, ${address}${landmark ? `, Near ${landmark}` : ""}`
-          : "Studio Visit: Flat 324, 2nd Block, KCR Double Bed Rooms, Bahadurpally",
-      date: getEffectiveDate(),
-      timeSlot: selectedSlot,
-      services: cart.map((item) => ({
-        title: item.service.title,
-        price: item.service.price,
-        quantity: item.quantity,
-      })),
-      totalAmount: grandTotal,
-      status: "Pending",
-      notes: specialNotes || undefined,
-      createdAt: "Just now",
-    };
-
-    try {
-      const stored = localStorage.getItem("vaishnavi_admin_bookings");
-      const currentList = stored ? JSON.parse(stored) : [];
-      localStorage.setItem(
-        "vaishnavi_admin_bookings",
-        JSON.stringify([newRecord, ...currentList])
-      );
-    } catch {
-      // ignore
-    }
-
-    setConfirmedId(newId);
-    setIsConfirmed(true);
-  };
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    if (isOpen) {
-      if (!dialog.open) {
-        dialog.showModal();
-        setStep(1);
-        setIsConfirmed(false);
-        setFormError("");
-      }
-    } else {
-      if (dialog.open) {
-        dialog.close();
-      }
-    }
-  }, [isOpen]);
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLDialogElement>) => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const r = dialog.getBoundingClientRect();
-    const isOutside =
-      e.clientX < r.left ||
-      e.clientX > r.right ||
-      e.clientY < r.top ||
-      e.clientY > r.bottom;
-    if (isOutside) {
-      onClose();
-    }
-  };
-
-  const itemsTotal = cart.reduce((sum, item) => sum + item.service.price * item.quantity, 0);
-  const doorstepFee = itemsTotal >= 499 ? 0 : 49;
-  const grandTotal = itemsTotal + doorstepFee;
-
-  const getEffectiveDate = () => {
+  // Calculate Selected ISO Date String
+  const selectedIsoDate = useMemo(() => {
     const today = new Date();
     if (selectedDateOption === "today") {
-      return today.toLocaleDateString("en-IN", {
-        weekday: "short",
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      });
-    } else if (selectedDateOption === "tomorrow") {
-      const tomorrow = new Date(today);
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      return tomorrow.toLocaleDateString("en-IN", {
-        weekday: "short",
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      });
+      return today.toISOString().split("T")[0];
     }
-    return customDate || "Custom Date";
-  };
-
-  const getSelectedDateObj = () => {
-    const today = new Date();
-    if (selectedDateOption === "today") return today;
     if (selectedDateOption === "tomorrow") {
-      const t = new Date(today);
-      t.setDate(t.getDate() + 1);
-      return t;
+      const tomorrow = new Date(today);
+      tomorrow.setDate(today.getDate() + 1);
+      return tomorrow.toISOString().split("T")[0];
     }
     if (customDate) {
-      const parts = customDate.split("-").map(Number);
-      if (parts.length === 3) return new Date(parts[0], parts[1] - 1, parts[2]);
+      return customDate;
     }
-    return today;
-  };
+    return today.toISOString().split("T")[0];
+  }, [selectedDateOption, customDate]);
 
-  const selectedDateObj = getSelectedDateObj();
-  const selectedYear = selectedDateObj.getFullYear();
-  const selectedMonth = String(selectedDateObj.getMonth() + 1).padStart(2, "0");
-  const selectedDay = String(selectedDateObj.getDate()).padStart(2, "0");
-  const selectedIsoStr = `${selectedYear}-${selectedMonth}-${selectedDay}`;
-
-  const isSelectedDateBlocked = blockedDates.some((b) => b.includes(selectedIsoStr));
-
-  const selectedDayName = WEEKDAY_NAMES[selectedDateObj.getDay()];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const currentDaySchedule = weeklySlots?.find((d: any) => d.day === selectedDayName);
-
-  const dynamicSlots = useMemo<{ label: string; period: string }[]>(() => {
-    if (currentDaySchedule && currentDaySchedule.slots) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const active = currentDaySchedule.slots
-        .filter((s: { isActive: boolean }) => s.isActive)
-        .map((s: { timeRange: string; tag?: string }) => ({
-          label: s.timeRange,
-          period: s.tag || (s.timeRange.includes("AM") ? "Morning" : "Afternoon / Evening"),
-        }));
-      if (active.length > 0) return active;
-    }
-    return TIME_SLOTS;
-  }, [currentDaySchedule]);
-
+  // 🌟 Fetch real-time available/free slots for the selected date from backend API
   useEffect(() => {
-    if (dynamicSlots.length > 0 && !dynamicSlots.some((s: { label: string }) => s.label === selectedSlot)) {
-      setSelectedSlot(dynamicSlots[0].label);
+    if (!isOpen) return;
+
+    let isMounted = true;
+    async function fetchFreeSlots() {
+      setIsLoadingSlots(true);
+      try {
+        const res = await scheduleApiService.getDateAvailability(selectedIsoDate);
+        if (isMounted && res.success && res.data) {
+          setDateAvailability(res.data);
+
+          // Auto-select the first available slot if current selection is not available
+          const freeSlot = res.data.slots.find((s) => s.isAvailable);
+          if (freeSlot) {
+            setSelectedSlot(freeSlot.timeRange);
+          }
+        }
+      } catch (err) {
+        console.warn("Could not fetch date availability from API, using defaults:", err);
+      } finally {
+        if (isMounted) setIsLoadingSlots(false);
+      }
     }
-  }, [dynamicSlots, selectedSlot]);
+
+    fetchFreeSlots();
+    return () => {
+      isMounted = false;
+    };
+  }, [isOpen, selectedIsoDate]);
+
+  // Transform slots for display
+  const displaySlots = useMemo(() => {
+    if (dateAvailability && dateAvailability.slots && dateAvailability.slots.length > 0) {
+      return dateAvailability.slots.map((s) => ({
+        label: s.timeRange,
+        period: s.period,
+        isAvailable: s.isAvailable,
+        reason: s.reason,
+      }));
+    }
+    return DEFAULT_TIME_SLOTS;
+  }, [dateAvailability]);
+
+  const isSelectedDateBlocked = dateAvailability ? dateAvailability.isBlocked : false;
+  const isStoreOpen = dateAvailability ? dateAvailability.isStoreOpen : true;
+
+  const handleConfirmAndSave = () => {
+    const generatedId = `VB-${Math.floor(100 + Math.random() * 900)}`;
+    setConfirmedId(generatedId);
+    setIsConfirmed(true);
+  };
 
   const handleProceedToStep2 = () => {
     if (selectedDateOption === "custom" && !customDate) {
@@ -228,7 +143,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       return;
     }
     if (isSelectedDateBlocked) {
-      setFormError("The selected date is fully booked for wedding orders. Please choose another date.");
+      setFormError(
+        dateAvailability?.blockReason ||
+          "The selected date is fully booked. Please choose another date."
+      );
+      return;
+    }
+    if (!isStoreOpen) {
+      setFormError("The salon is closed on this day. Please choose another date.");
       return;
     }
     setFormError("");
@@ -252,56 +174,48 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     setStep(3);
   };
 
-  const generateWhatsAppMessage = () => {
-    const serviceList = cart
-      .map((item, idx) => `${idx + 1}. ${item.service.title} (x${item.quantity}) - ₹${item.service.price * item.quantity}`)
-      .join("\n");
-
-    const message = `*🌸 VAISHNAVI BEAUTY SERVICES - NEW BOOKING 🌸*
-
-*Client Name:* ${fullName}
-*Phone:* ${phone}${altPhone ? ` / ${altPhone}` : ""}
-*Service Type:* ${serviceType === "home" ? "🏠 Home Service" : "🏢 Studio Visit"}
-*Date:* ${getEffectiveDate()}
-*Time Slot:* ${selectedSlot}
-
-*📍 Address:*
-${serviceType === "home" ? `Flat No: ${flatNo}\n${address}${landmark ? `\nLandmark: ${landmark}` : ""}` : "Visiting Studio at KCR Double Bed Rooms, Bahadurpally"}
-
-*Selected Services:*
-${serviceList}
-
-*Subtotal:* ₹${itemsTotal}
-*Travel & Hygiene:* ${doorstepFee === 0 ? "FREE" : `₹${doorstepFee}`}
-*Grand Total:* ₹${grandTotal}
-
-${specialNotes ? `*Special Request:* ${specialNotes}\n` : ""}
-_Please confirm slot availability. Thank you!_`;
-
-    return encodeURIComponent(message);
+  const calculateSubtotal = () => {
+    return cart.reduce((sum, item) => sum + item.service.price * item.quantity, 0);
   };
 
-  if (!isOpen) return null;
+  const totalAmount = calculateSubtotal();
+
+  const getDisplayDateText = () => {
+    if (selectedDateOption === "today") return "Today";
+    if (selectedDateOption === "tomorrow") return "Tomorrow";
+    if (customDate) {
+      const parts = customDate.split("-").map(Number);
+      if (parts.length === 3) {
+        return new Date(parts[0], parts[1] - 1, parts[2]).toLocaleDateString("en-IN", {
+          weekday: "short",
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        });
+      }
+    }
+    return customDate || "Selected Date";
+  };
 
   return (
     <dialog
       ref={dialogRef}
-      aria-labelledby="booking-modal-title"
-      onCancel={onClose}
-      onPointerDown={handlePointerDown}
-      className="m-auto p-0 rounded-3xl max-w-lg w-full bg-white shadow-2xl backdrop:bg-black/60 border border-stone-200 outline-hidden overflow-hidden"
+      open={isOpen}
+      className={`fixed inset-0 z-50 overflow-y-auto bg-stone-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 w-full h-full ${
+        isOpen ? "block" : "hidden"
+      }`}
     >
-      <div className="relative">
-        {/* Top Header */}
-        <div className="p-4 sm:p-5 bg-gradient-to-r from-[#581c3c] to-[#70244f] text-white flex items-center justify-between">
+      <div className="bg-white rounded-2xl border border-stone-200/80 shadow-2xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+        {/* Modal Header */}
+        <div className="p-4 sm:p-5 bg-gradient-to-r from-[#581c3c] to-[#782850] text-white flex items-center justify-between">
           <div>
-            <span className="text-[10px] font-medium uppercase tracking-wider text-amber-300">
-              {step === 1 && "Step 1 of 3: Choose Slot"}
+            <span className="text-[11px] uppercase tracking-wider text-amber-200 font-medium block">
+              {step === 1 && "Step 1 of 3: Live Date & Free Slots"}
               {step === 2 && "Step 2 of 3: Address & Details"}
               {step === 3 && "Step 3 of 3: Booking Summary"}
             </span>
             <h2 id="booking-modal-title" className="text-lg sm:text-xl font-normal font-serif leading-tight">
-              {step === 1 && "Select Date & Time Slot"}
+              {step === 1 && "Select Date & Free Time Slot"}
               {step === 2 && "Where Should We Arrive?"}
               {step === 3 && "Confirm Your Booking"}
             </h2>
@@ -383,14 +297,16 @@ _Please confirm slot availability. Thank you!_`;
                 )}
               </div>
 
-              {/* Blocked Date Notice */}
+              {/* Blocked Date Notice from Server */}
               {isSelectedDateBlocked && (
                 <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-normal flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                   <div>
-                    <span className="font-medium block">Date Reserved for Outstation Wedding</span>
+                    <span className="font-medium block">
+                      {dateAvailability?.blockReason || "Date Reserved by Vaishnavi"}
+                    </span>
                     <span>
-                      This date is fully booked for bridal muhurtham orders. Please select another date or contact Anusha directly on WhatsApp.
+                      This date is fully booked or blocked for special bridal orders. Please select another date or contact us directly on WhatsApp.
                     </span>
                   </div>
                 </div>
@@ -400,193 +316,190 @@ _Please confirm slot availability. Thank you!_`;
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <label className="block text-xs font-medium uppercase tracking-wider text-stone-600">
-                    Select Time Slot ({selectedDayName})
+                    Free Time Slots ({dateAvailability?.dayOfWeek || "Selected Day"})
                   </label>
-                  {currentDaySchedule && !currentDaySchedule.isOpen && (
-                    <span className="text-[11px] text-amber-700 font-normal">
-                      Day marked off
+                  {isLoadingSlots ? (
+                    <span className="text-[11px] text-stone-400 flex items-center gap-1">
+                      <Loader2 className="w-3 h-3 animate-spin text-[#581c3c]" />
+                      Checking availability...
                     </span>
-                  )}
+                  ) : dateAvailability ? (
+                    <span className="text-[11px] text-emerald-700 font-medium">
+                      {dateAvailability.availableSlotsCount} Slots Available
+                    </span>
+                  ) : null}
                 </div>
+
                 <div className="grid grid-cols-2 gap-2">
-                  {dynamicSlots.map((slot) => {
+                  {displaySlots.map((slot) => {
                     const isSelected = selectedSlot === slot.label;
                     return (
                       <button
                         key={slot.label}
                         type="button"
-                        onClick={() => setSelectedSlot(slot.label)}
-                        className={`p-2.5 rounded-xl text-left border transition-all cursor-pointer ${
-                          isSelected
-                            ? "bg-[#581c3c]/10 border-[#581c3c] text-[#581c3c]"
-                            : "bg-white border-stone-200 text-stone-700 hover:bg-stone-50"
+                        disabled={!slot.isAvailable}
+                        onClick={() => slot.isAvailable && setSelectedSlot(slot.label)}
+                        className={`p-2.5 rounded-xl text-left border transition-all ${
+                          !slot.isAvailable
+                            ? "bg-stone-100 border-stone-200 text-stone-400 cursor-not-allowed opacity-60"
+                            : isSelected
+                            ? "bg-[#581c3c]/10 border-[#581c3c] text-[#581c3c] cursor-pointer"
+                            : "bg-white border-stone-200 text-stone-700 hover:bg-stone-50 cursor-pointer"
                         }`}
                       >
-                        <span className="block text-[10px] uppercase font-normal text-stone-400">
-                          {slot.period}
-                        </span>
-                        <span className="text-xs font-medium">{slot.label}</span>
+                        <div className="flex items-center justify-between">
+                          <span className="block text-[10px] uppercase font-normal text-stone-400">
+                            {slot.period}
+                          </span>
+                          {!slot.isAvailable && (
+                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-stone-200 text-stone-600">
+                              Booked
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-xs font-medium block mt-0.5">{slot.label}</span>
                       </button>
                     );
                   })}
                 </div>
               </div>
+            </div>
+          )}
 
-              {/* Service Type */}
+          {/* STEP 2: ADDRESS & CLIENT DETAILS */}
+          {step === 2 && (
+            <div className="space-y-4 text-xs">
               <div>
-                <label className="block text-xs font-medium uppercase tracking-wider text-stone-600 mb-2">
+                <label className="block text-xs font-medium text-stone-700 mb-1">
                   Service Location Type
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setServiceType("home")}
-                    className={`p-3 rounded-xl text-left border flex items-center gap-2.5 transition-all cursor-pointer ${
+                    className={`p-3 rounded-xl border flex items-center gap-2.5 transition-all cursor-pointer ${
                       serviceType === "home"
-                        ? "bg-[#581c3c] text-white border-[#581c3c]"
-                        : "bg-white text-stone-700 border-stone-200 hover:bg-stone-50"
+                        ? "border-[#581c3c] bg-[#581c3c]/5 text-[#581c3c] font-medium"
+                        : "border-stone-200 bg-white text-stone-600 hover:bg-stone-50"
                     }`}
                   >
-                    <Home className="w-4 h-4 shrink-0" />
-                    <div>
-                      <div className="text-xs font-medium">At Your Home</div>
-                      <div className={`text-[10px] ${serviceType === "home" ? "text-rose-200" : "text-stone-400"}`}>
-                        Doorstep visit by Anusha
-                      </div>
-                    </div>
+                    <Home className="w-4 h-4" />
+                    <span>Doorstep (Home Visit)</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setServiceType("studio")}
-                    className={`p-3 rounded-xl text-left border flex items-center gap-2.5 transition-all cursor-pointer ${
+                    className={`p-3 rounded-xl border flex items-center gap-2.5 transition-all cursor-pointer ${
                       serviceType === "studio"
-                        ? "bg-[#581c3c] text-white border-[#581c3c]"
-                        : "bg-white text-stone-700 border-stone-200 hover:bg-stone-50"
+                        ? "border-[#581c3c] bg-[#581c3c]/5 text-[#581c3c] font-medium"
+                        : "border-stone-200 bg-white text-stone-600 hover:bg-stone-50"
                     }`}
                   >
-                    <Building2 className="w-4 h-4 shrink-0" />
-                    <div>
-                      <div className="text-xs font-medium">Visit Studio</div>
-                      <div className={`text-[10px] ${serviceType === "studio" ? "text-rose-200" : "text-stone-400"}`}>
-                        Bahadurpally KCR Block
-                      </div>
-                    </div>
+                    <Building2 className="w-4 h-4" />
+                    <span>Visiting Studio</span>
                   </button>
                 </div>
               </div>
-            </div>
-          )}
 
-          {/* STEP 2: DETAILS & ADDRESS */}
-          {step === 2 && (
-            <div className="space-y-3.5">
               <div>
                 <label className="block text-xs font-medium text-stone-700 mb-1">
-                  Full Name *
+                  Your Full Name <span className="text-rose-500">*</span>
                 </label>
-                <div className="relative">
-                  <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
-                  <input
-                    type="text"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Enter your name"
-                    className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-xl outline-hidden focus:border-[#581c3c] font-normal"
-                  />
-                </div>
+                <input
+                  type="text"
+                  placeholder="e.g. Sravani Reddy"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  className="w-full px-3 py-2 border border-stone-300 rounded-xl outline-hidden focus:border-[#581c3c]"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-xs font-medium text-stone-700 mb-1">
-                    Mobile Number *
-                  </label>
-                  <div className="relative">
-                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
-                    <input
-                      type="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="10-digit number"
-                      maxLength={10}
-                      className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-xl outline-hidden focus:border-[#581c3c] font-normal"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">
-                    Alternate Phone (Optional)
+                    Phone (WhatsApp) <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="tel"
+                    placeholder="9876543210"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    className="w-full px-3 py-2 border border-stone-300 rounded-xl outline-hidden focus:border-[#581c3c]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
+                    Alternate Phone
+                  </label>
+                  <input
+                    type="tel"
+                    placeholder="Optional"
                     value={altPhone}
                     onChange={(e) => setAltPhone(e.target.value)}
-                    placeholder="Alternate number"
-                    maxLength={10}
-                    className="w-full px-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-xl outline-hidden focus:border-[#581c3c] font-normal"
+                    className="w-full px-3 py-2 border border-stone-300 rounded-xl outline-hidden focus:border-[#581c3c]"
                   />
                 </div>
               </div>
 
-              {serviceType === "home" && (
+              {serviceType === "home" ? (
                 <>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block text-xs font-medium text-stone-700 mb-1">
-                        Flat / House No. *
+                        Flat / House No. <span className="text-rose-500">*</span>
                       </label>
                       <input
                         type="text"
+                        placeholder="e.g. Flat 324, 2nd Block"
                         value={flatNo}
                         onChange={(e) => setFlatNo(e.target.value)}
-                        placeholder="e.g. Flat 304, Block B"
-                        className="w-full px-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-xl outline-hidden focus:border-[#581c3c] font-normal"
+                        className="w-full px-3 py-2 border border-stone-300 rounded-xl outline-hidden focus:border-[#581c3c]"
                       />
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-stone-700 mb-1">
-                        Landmark
+                        Landmark / Building
                       </label>
                       <input
                         type="text"
+                        placeholder="e.g. Near Water Tank"
                         value={landmark}
                         onChange={(e) => setLandmark(e.target.value)}
-                        placeholder="e.g. Near Water Tank"
-                        className="w-full px-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-xl outline-hidden focus:border-[#581c3c] font-normal"
+                        className="w-full px-3 py-2 border border-stone-300 rounded-xl outline-hidden focus:border-[#581c3c]"
                       />
                     </div>
                   </div>
 
                   <div>
                     <label className="block text-xs font-medium text-stone-700 mb-1">
-                      Area / Society / Colony
+                      Locality & Area
                     </label>
-                    <div className="relative">
-                      <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
-                      <input
-                        type="text"
-                        value={address}
-                        onChange={(e) => setAddress(e.target.value)}
-                        placeholder="Bahadurpally / nearby area"
-                        className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-xl outline-hidden focus:border-[#581c3c] font-normal"
-                      />
-                    </div>
+                    <input
+                      type="text"
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      className="w-full px-3 py-2 border border-stone-300 rounded-xl outline-hidden focus:border-[#581c3c]"
+                    />
                   </div>
                 </>
+              ) : (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                  <span className="font-medium block mb-1">📍 Studio Address:</span>
+                  {BUSINESS_INFO.address}
+                </div>
               )}
 
               <div>
                 <label className="block text-xs font-medium text-stone-700 mb-1">
-                  Special Notes or Saree Fabric Details (Optional)
+                  Special Instructions / Notes
                 </label>
                 <textarea
+                  rows={2}
+                  placeholder="e.g. Bride's sister, need neat box pleats, bring waterproof foundation."
                   value={specialNotes}
                   onChange={(e) => setSpecialNotes(e.target.value)}
-                  rows={2}
-                  placeholder="e.g. Silk saree with heavy gold border, or skin allergies if any"
-                  className="w-full px-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-xl outline-hidden focus:border-[#581c3c] font-normal"
+                  className="w-full px-3 py-2 border border-stone-300 rounded-xl outline-hidden focus:border-[#581c3c]"
                 />
               </div>
             </div>
@@ -594,127 +507,120 @@ _Please confirm slot availability. Thank you!_`;
 
           {/* STEP 3: SUMMARY & CONFIRMATION */}
           {step === 3 && (
-            <div className="space-y-4">
-              <div className="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200 text-xs text-emerald-900 font-normal">
-                <div className="font-medium flex items-center gap-1.5 text-sm mb-1 text-emerald-800">
-                  <CheckCircle className="w-4 h-4 text-emerald-600" />
-                  Booking Details Ready
+            <div className="space-y-4 text-xs">
+              {isConfirmed ? (
+                <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-center space-y-2">
+                  <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
+                  <h3 className="text-base font-serif font-medium text-emerald-950">
+                    Appointment Confirmed!
+                  </h3>
+                  <p className="text-xs text-emerald-800">
+                    Booking ID: <span className="font-semibold">{confirmedId}</span>
+                  </p>
+                  <p className="text-xs text-stone-600">
+                    Vaishnavi will reach out via WhatsApp at <span className="font-medium">{phone}</span> to confirm.
+                  </p>
                 </div>
-                Send your booking via WhatsApp to Anusha for instant slot confirmation and artist assignment.
-              </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-2">
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="text-stone-500">Date & Slot:</span>
+                      <span className="font-medium text-stone-900">
+                        {getDisplayDateText()} ({selectedSlot})
+                      </span>
+                    </div>
 
-              {/* Summary card */}
-              <div className="bg-stone-50 p-4 rounded-2xl border border-stone-200 space-y-2 text-xs font-normal">
-                <div className="flex justify-between border-b border-stone-200 pb-2">
-                  <span className="text-stone-500">Client:</span>
-                  <span className="font-medium text-stone-900">{fullName} ({phone})</span>
-                </div>
-                <div className="flex justify-between border-b border-stone-200 pb-2">
-                  <span className="text-stone-500">Date & Slot:</span>
-                  <span className="font-medium text-stone-900">{getEffectiveDate()} • {selectedSlot}</span>
-                </div>
-                <div className="flex justify-between border-b border-stone-200 pb-2">
-                  <span className="text-stone-500">Location:</span>
-                  <span className="font-medium text-stone-900 text-right">
-                    {serviceType === "home" ? `${flatNo}, ${address}` : "Studio: Bahadurpally"}
-                  </span>
-                </div>
-                <div className="pt-1">
-                  <span className="text-stone-500 block mb-1">Services ({cart.length}):</span>
-                  <div className="space-y-1">
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="text-stone-500">Client:</span>
+                      <span className="font-medium text-stone-900">{fullName}</span>
+                    </div>
+
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="text-stone-500">Service Location:</span>
+                      <span className="font-medium text-stone-900 capitalize">
+                        {serviceType === "home" ? `Doorstep (${flatNo}, ${address})` : "Visiting Studio"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="border-t border-stone-100 pt-2 space-y-1.5">
+                    <div className="text-xs font-medium text-stone-700">Selected Services ({cart.length})</div>
                     {cart.map((item) => (
-                      <div key={item.service.id} className="flex justify-between">
-                        <span>{item.service.title} × {item.quantity}</span>
-                        <span>₹{item.service.price * item.quantity}</span>
+                      <div key={item.service.id} className="flex justify-between text-xs text-stone-600">
+                        <span>
+                          {item.service.title} × {item.quantity}
+                        </span>
+                        <span className="font-medium text-stone-900">
+                          ₹{item.service.price * item.quantity}
+                        </span>
                       </div>
                     ))}
+                    <div className="flex justify-between text-sm font-serif font-semibold text-[#581c3c] pt-2 border-t border-stone-200">
+                      <span>Total Amount:</span>
+                      <span>₹{totalAmount}</span>
+                    </div>
                   </div>
                 </div>
-                <div className="pt-2 border-t border-stone-200 flex justify-between font-medium text-stone-900 text-sm">
-                  <span>Grand Total:</span>
-                  <span className="text-[#581c3c]">₹{grandTotal}</span>
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="space-y-2 pt-2">
-                {isConfirmed && (
-                  <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center justify-between font-normal">
-                    <span>Recorded under Reference:</span>
-                    <span className="font-medium text-[#581c3c]">{confirmedId}</span>
-                  </div>
-                )}
-
-                <a
-                  href={`https://wa.me/${BUSINESS_INFO.whatsappNumber}?text=${generateWhatsAppMessage()}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={handleConfirmAndSave}
-                  className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs sm:text-sm rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <MessageCircle className="w-5 h-5" />
-                  <span>Confirm on WhatsApp with Anusha</span>
-                </a>
-
-                <a
-                  href={`tel:${BUSINESS_INFO.phone1.replace(/\s+/g, "")}`}
-                  className="w-full py-2.5 bg-white hover:bg-stone-50 text-stone-800 font-medium text-xs rounded-xl border border-stone-300 shadow-2xs transition-all flex items-center justify-center gap-2"
-                >
-                  <Phone className="w-4 h-4 text-[#581c3c]" />
-                  <span>Call {BUSINESS_INFO.phone1}</span>
-                </a>
-              </div>
+              )}
             </div>
           )}
         </div>
 
-        {/* Modal Footer / Navigation Buttons */}
-        <div className="p-4 sm:p-5 bg-stone-50 border-t border-stone-200 flex items-center justify-between gap-3 font-normal">
-          {step > 1 ? (
+        {/* Modal Footer Controls */}
+        <div className="p-4 sm:px-6 sm:py-3.5 border-t border-stone-100 bg-stone-50/60 flex items-center justify-between">
+          {step > 1 && !isConfirmed ? (
             <button
               type="button"
               onClick={() => setStep((s) => (s - 1) as 1 | 2)}
-              className="px-4 py-2.5 text-xs font-medium text-stone-600 hover:text-stone-900 flex items-center gap-1 cursor-pointer"
+              className="px-3.5 py-2 rounded-xl text-xs font-medium text-stone-700 hover:bg-stone-200/60 transition-colors flex items-center gap-1 cursor-pointer"
             >
-              <ArrowLeft className="w-4 h-4" /> Back
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back</span>
             </button>
           ) : (
-            <div className="text-xs text-stone-500">
-              Total: <span className="text-stone-900 font-medium">₹{grandTotal}</span>
-            </div>
+            <div />
           )}
 
-          {step === 1 && (
-            <button
-              type="button"
-              onClick={handleProceedToStep2}
-              className="px-5 py-2.5 bg-[#581c3c] hover:bg-[#481430] text-white text-xs sm:text-sm font-medium rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer ml-auto"
-            >
-              <span>Next: Address Details</span>
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          )}
-
-          {step === 2 && (
-            <button
-              type="button"
-              onClick={handleProceedToStep3}
-              className="px-5 py-2.5 bg-[#581c3c] hover:bg-[#481430] text-white text-xs sm:text-sm font-medium rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer ml-auto"
-            >
-              <span>Review & Confirm</span>
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          )}
-
-          {step === 3 && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-xs font-normal text-stone-500 hover:text-stone-800 cursor-pointer"
-            >
-              Close
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {isConfirmed ? (
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-5 py-2 rounded-xl bg-[#581c3c] text-white text-xs font-medium hover:bg-[#481430] transition-colors cursor-pointer"
+              >
+                Done
+              </button>
+            ) : step === 1 ? (
+              <button
+                type="button"
+                onClick={handleProceedToStep2}
+                disabled={isLoadingSlots || isSelectedDateBlocked || !isStoreOpen}
+                className="px-5 py-2 rounded-xl bg-[#581c3c] text-white text-xs font-medium hover:bg-[#481430] transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <span>Continue</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            ) : step === 2 ? (
+              <button
+                type="button"
+                onClick={handleProceedToStep3}
+                className="px-5 py-2 rounded-xl bg-[#581c3c] text-white text-xs font-medium hover:bg-[#481430] transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>Review Summary</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleConfirmAndSave}
+                className="px-5 py-2 rounded-xl bg-[#581c3c] text-white text-xs font-medium hover:bg-[#481430] transition-colors flex items-center gap-1.5 cursor-pointer shadow-md shadow-[#581c3c]/20"
+              >
+                <span>Confirm Booking</span>
+                <CheckCircle className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </dialog>

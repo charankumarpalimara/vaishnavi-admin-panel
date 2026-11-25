@@ -11,8 +11,11 @@ import {
   Calendar,
   CreditCard,
   ChevronRight,
+  ChevronDown,
+  LogOut,
 } from "lucide-react";
 import { BUSINESS_INFO } from "@/data/servicesData";
+import { useAdmin } from "@/app/admin/AdminContext";
 
 interface AdminHeaderProps {
   mobileMenuOpen: boolean;
@@ -28,34 +31,35 @@ const SmartProfilePopover: React.FC<SmartProfilePopoverProps> = ({
   onClose,
   className = "",
 }) => {
+  const { logoutAdmin } = useAdmin();
   return (
     <>
-      {/* Click-outside backdrop to dismiss */}
+      {/* Invisible click-outside dismiss backdrop (no blur, no dimming) */}
       <div
-        className="fixed inset-0 z-40 bg-stone-900/10 backdrop-blur-[1px]"
+        className="fixed inset-0 z-40 bg-transparent"
         onClick={onClose}
         aria-hidden="true"
       />
 
       {/* Floating Smart Popover positioned right near the profile button */}
       <div
-        className={`absolute right-0 top-full mt-2 w-64 sm:w-72 bg-white rounded-xl border border-stone-200/90 shadow-xl z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150 py-1.5 ${className}`}
+        className={`absolute right-0 top-full mt-2 w-64 sm:w-72 bg-white rounded-xl border border-stone-200 shadow-lg z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150 py-1.5 ${className}`}
         role="dialog"
         aria-label="Lead Artist Profile"
       >
         {/* Simple User Identity Header */}
         <div className="px-4 py-3 border-b border-stone-100 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-[#581c3c] text-white flex items-center justify-center font-serif text-sm font-medium shrink-0 shadow-2xs">
-            A
+          <div className="w-10 h-10 rounded-full bg-[#581c3c] text-white flex items-center justify-center font-serif text-base font-medium shrink-0">
+            {BUSINESS_INFO.leadArtist.charAt(0)}
           </div>
           <div className="min-w-0">
-            <div className="text-sm font-medium text-stone-900 truncate">
+            <div className="text-sm font-semibold text-stone-900 truncate">
               {BUSINESS_INFO.leadArtist}
             </div>
             <div className="text-xs text-stone-500 font-normal truncate">
               {BUSINESS_INFO.title}
             </div>
-            <div className="text-[10px] text-emerald-700 font-normal flex items-center gap-1 mt-0.5">
+            <div className="text-[11px] text-emerald-700 font-normal flex items-center gap-1 mt-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
               <span>Active • Bahadurpally Studio</span>
             </div>
@@ -63,7 +67,7 @@ const SmartProfilePopover: React.FC<SmartProfilePopoverProps> = ({
         </div>
 
         {/* Clean Menu Items */}
-        <div className="p-1.5 space-y-0.5 text-xs">
+        <div className="p-1.5 space-y-0.5 text-sm">
           <Link
             href="/admin/profile"
             onClick={onClose}
@@ -111,6 +115,21 @@ const SmartProfilePopover: React.FC<SmartProfilePopoverProps> = ({
             </div>
             <ChevronRight className="w-3.5 h-3.5 text-stone-300 group-hover:text-stone-500 transition-colors" />
           </Link>
+
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              logoutAdmin();
+            }}
+            className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-rose-600 hover:text-rose-700 hover:bg-rose-50 transition-colors group cursor-pointer text-left"
+          >
+            <div className="flex items-center gap-2.5">
+              <LogOut className="w-4 h-4 text-rose-400 group-hover:text-rose-600 transition-colors" />
+              <span className="font-medium">Sign Out</span>
+            </div>
+            <ChevronRight className="w-3.5 h-3.5 text-rose-300 group-hover:text-rose-500 transition-colors" />
+          </button>
         </div>
       </div>
     </>
@@ -179,20 +198,20 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
             <button
               type="button"
               onClick={() => setIsProfileModalOpen((prev) => !prev)}
-              className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-stone-50 hover:bg-stone-100 border border-stone-200 transition-colors cursor-pointer"
+              className="flex items-center gap-2 px-2.5 py-1 rounded-lg hover:bg-stone-100 transition-colors cursor-pointer"
               title="Open Artist Profile"
               aria-expanded={isProfileModalOpen}
             >
-              <div className="w-6 h-6 rounded-full bg-[#581c3c] text-white flex items-center justify-center font-serif text-[10px] font-medium">
-                A
+              <div className="w-7 h-7 rounded-full bg-[#581c3c] text-white flex items-center justify-center font-serif text-xs font-medium shrink-0">
+                {BUSINESS_INFO.leadArtist.charAt(0)}
               </div>
               <div className="text-left">
-                <div className="text-[11px] font-medium text-stone-800 leading-tight">
-                  Anusha
+                <div className="text-xs font-semibold text-stone-900 leading-tight">
+                  {BUSINESS_INFO.leadArtist}
                 </div>
-                <div className="text-[9px] text-emerald-700 font-normal flex items-center gap-1 leading-none">
+                <div className="text-[10px] text-emerald-700 font-normal flex items-center gap-1 leading-none mt-0.5">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  Profile
+                  Active
                 </div>
               </div>
             </button>
@@ -226,34 +245,48 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
         </div>
 
         <div className="flex items-center gap-3">
-          {/* Desktop Profile Card Trigger (Anchored Smart Popover) */}
+          {/* Desktop Profile Trigger */}
           <div className="relative">
             <button
               type="button"
               onClick={() => setIsProfileModalOpen((prev) => !prev)}
-              className="px-3 py-1.5 rounded-xl bg-stone-50 hover:bg-stone-100 border border-stone-200/80 flex items-center gap-2.5 transition-colors cursor-pointer group shadow-2xs"
+              className="px-2.5 py-1.5 -mr-1.5 rounded-lg hover:bg-stone-100 flex items-center gap-3 transition-colors cursor-pointer group select-none"
               title="Open Artist Profile & Quick Actions"
               aria-expanded={isProfileModalOpen}
             >
-              <div className="w-8 h-8 rounded-full bg-[#581c3c] text-white flex items-center justify-center font-serif text-xs font-medium group-hover:bg-[#481430] transition-colors shadow-2xs">
-                A
+              {/* Clean flat avatar with online indicator */}
+              <div className="relative">
+                <div className="w-9 h-9 rounded-full bg-[#581c3c] text-white flex items-center justify-center font-serif text-sm font-medium">
+                  {BUSINESS_INFO.leadArtist.charAt(0)}
+                </div>
+                <span
+                  className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white"
+                  title="Active"
+                />
               </div>
+
+              {/* Identity & Status */}
               <div className="min-w-0 text-left">
-                <div className="text-xs font-medium text-stone-900 leading-tight flex items-center gap-1.5">
-                  <span>Anusha</span>
-                  <User className="w-3 h-3 text-stone-400 group-hover:text-[#581c3c] transition-colors" />
+                <div className="text-sm font-semibold text-stone-900 leading-tight">
+                  {BUSINESS_INFO.leadArtist}
                 </div>
-                <div className="text-[10px] text-emerald-700 font-normal flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  Lead Artist Profile
+                <div className="text-xs text-stone-500 font-normal leading-tight mt-0.5">
+                  Lead Artist
                 </div>
               </div>
+
+              {/* Minimal chevron */}
+              <ChevronDown
+                className={`w-4 h-4 text-stone-400 group-hover:text-stone-600 transition-transform duration-150 ${
+                  isProfileModalOpen ? "rotate-180 text-stone-600" : ""
+                }`}
+              />
             </button>
 
             {isProfileModalOpen && (
               <SmartProfilePopover
                 onClose={() => setIsProfileModalOpen(false)}
-                className="w-64 sm:w-72"
+                className="w-64 sm:w-72 mt-2"
               />
             )}
           </div>

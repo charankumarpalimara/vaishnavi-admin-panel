@@ -117,6 +117,15 @@ const INITIAL_REAL_CATEGORIES: ServiceCategory[] = INITIAL_ALL_CATEGORIES.filter
   (c) => c.id !== "all"
 );
 
+export interface AdminUser {
+  id: string;
+  username: string;
+  name: string;
+  role: string;
+  phone?: string;
+  email?: string;
+}
+
 interface AdminContextType {
   bookings: BookingRecord[];
   services: ServiceItem[];
@@ -147,6 +156,11 @@ interface AdminContextType {
     completed: number;
     revenue: number;
   };
+  isAuthenticated: boolean;
+  adminUser: AdminUser | null;
+  isAuthChecking: boolean;
+  loginAdmin: (token: string, user: AdminUser) => void;
+  logoutAdmin: () => void;
 }
 
 const AdminContext = createContext<AdminContextType | undefined>(undefined);
@@ -161,9 +175,21 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
   const [eveningSlotActive, setEveningSlotActive] = useState(true);
   const [emergencyHomeVisitActive, setEmergencyHomeVisitActive] = useState(true);
 
+  // Authentication State
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
+
   // Load from localStorage on client mount
   useEffect(() => {
     try {
+      const storedToken = localStorage.getItem("vaishnavi_admin_token");
+      const storedUser = localStorage.getItem("vaishnavi_admin_user");
+      if (storedToken && storedUser) {
+        setIsAuthenticated(true);
+        setAdminUser(JSON.parse(storedUser));
+      }
+
       const storedBookings = localStorage.getItem(LOCAL_STORAGE_BOOKINGS);
       if (storedBookings) {
         setBookings(JSON.parse(storedBookings));
@@ -178,8 +204,33 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
       }
     } catch {
       // ignore storage errors
+    } finally {
+      setIsAuthChecking(false);
     }
   }, []);
+
+  const loginAdmin = (token: string, user: AdminUser) => {
+    setIsAuthenticated(true);
+    setAdminUser(user);
+    try {
+      localStorage.setItem("vaishnavi_admin_token", token);
+      localStorage.setItem("vaishnavi_admin_user", JSON.stringify(user));
+    } catch {
+      // ignore
+    }
+  };
+
+  const logoutAdmin = () => {
+    setIsAuthenticated(false);
+    setAdminUser(null);
+    try {
+      localStorage.removeItem("vaishnavi_admin_token");
+      localStorage.removeItem("vaishnavi_admin_user");
+    } catch {
+      // ignore
+    }
+    window.location.href = "/admin/login";
+  };
 
   const updateBookingStatus = (
     id: string,
@@ -348,6 +399,11 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
         deleteCategory,
         addBooking,
         stats,
+        isAuthenticated,
+        adminUser,
+        isAuthChecking,
+        loginAdmin,
+        logoutAdmin,
       }}
     >
       {children}

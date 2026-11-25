@@ -20,6 +20,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { BUSINESS_INFO } from "@/data/servicesData";
+import { compressImageFile } from "@/utils/imageCompressor";
 
 const LOCAL_STORAGE_PROFILE = "vaishnavi_admin_profile";
 
@@ -114,7 +115,7 @@ export default function AdminProfilePage() {
     showToast("Reset to default profile details.");
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -123,15 +124,23 @@ export default function AdminProfilePage() {
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const dataUrl = event.target?.result as string;
-      if (dataUrl) {
-        setProfile((prev) => ({ ...prev, photoUrl: dataUrl }));
+    try {
+      const optimizedDataUrl = await compressImageFile(file, 800, 800, 0.85);
+      if (optimizedDataUrl) {
+        setProfile((prev) => ({ ...prev, photoUrl: optimizedDataUrl }));
         showToast("Profile photo updated.");
       }
-    };
-    reader.readAsDataURL(file);
+    } catch {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const dataUrl = event.target?.result as string;
+        if (dataUrl) {
+          setProfile((prev) => ({ ...prev, photoUrl: dataUrl }));
+          showToast("Profile photo updated.");
+        }
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   const handleRemoveSpecialization = (tagToRemove: string) => {

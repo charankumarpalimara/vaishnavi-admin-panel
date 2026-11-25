@@ -31,13 +31,13 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
 }) => {
   const pathname = usePathname();
   const router = useRouter();
-  const { stats } = useAdmin();
+  const { stats, logoutAdmin } = useAdmin();
 
   const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState(false);
 
   const handleLogout = () => {
     setIsLogoutConfirmOpen(false);
-    router.push("/");
+    logoutAdmin();
   };
 
   const navItems = [
@@ -123,27 +123,19 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       >
         <div className="p-5 flex-1">
           {/* Brand header */}
-          <div className="flex items-center justify-between pb-6 border-b border-stone-100">
-            <Link href="/admin" className="flex items-center gap-2.5">
+          <div className="relative flex items-center justify-center pb-5 border-b border-stone-100">
+            <Link href="/admin" className="flex items-center justify-center py-1">
               <img
-                src="/logo.png"
+                src="/logo_tight.png"
                 alt="Vaishnavi Beauty Services"
-                className="w-9 h-9 object-contain rounded-md"
+                className="h-10 w-auto max-w-[170px] object-contain"
               />
-              <div className="flex flex-col">
-                <span className="text-xl font-medium tracking-tight text-[#581c3c] font-serif">
-                  VAISHNAVI
-                </span>
-                <span className="text-[10px] font-normal tracking-wider text-stone-500 uppercase -mt-0.5">
-                  Admin Panel • Partner Portal
-                </span>
-              </div>
             </Link>
 
             <button
               type="button"
               onClick={onCloseMobileMenu}
-              className="md:hidden p-1 text-stone-400 hover:text-stone-700 cursor-pointer"
+              className="absolute right-0 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer"
               aria-label="Close sidebar"
             >
               <X className="w-5 h-5" />

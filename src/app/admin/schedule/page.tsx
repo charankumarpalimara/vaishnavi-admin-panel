@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -11,13 +11,14 @@ import {
   Plus,
   SlidersHorizontal,
   User,
-  Phone,
-  MapPin,
   Sparkles,
   Ban,
   MessageCircle,
+  RefreshCw,
+  Loader2,
+  AlertCircle,
 } from "lucide-react";
-import { useAdmin, BookingRecord } from "../AdminContext";
+import { useAdmin } from "../AdminContext";
 import {
   WeeklySlotsModal,
   SlotBookingModal,
@@ -25,9 +26,11 @@ import {
   DayScheduleConfig,
   DayOfWeek,
 } from "@/components/admin";
-
-const LOCAL_STORAGE_WEEKLY_SLOTS = "vaishnavi_admin_weekly_slots";
-const LOCAL_STORAGE_BLOCKED_DATES = "vaishnavi_admin_blocked_dates";
+import {
+  scheduleApiService,
+  DateAvailabilityResponse,
+  SlotAvailabilitySettings,
+} from "@/services/schedule.service";
 
 const MONTH_NAMES = [
   "January",
@@ -55,22 +58,18 @@ const WEEKDAY_NAMES: DayOfWeek[] = [
 ];
 
 export default function ScheduleManagementPage() {
-  const {
-    bookings,
-    morningSlotActive,
-    afternoonSlotActive,
-    eveningSlotActive,
-    emergencyHomeVisitActive,
-    setMorningSlotActive,
-    setAfternoonSlotActive,
-    setEveningSlotActive,
-    setEmergencyHomeVisitActive,
-  } = useAdmin();
+  const { bookings } = useAdmin();
 
   // Weekly Schedule State (Monday - Sunday)
   const [weeklySchedule, setWeeklySchedule] = useState<DayScheduleConfig[]>(
     DEFAULT_WEEKLY_SCHEDULE
   );
+
+  // Time Window Master Toggles
+  const [morningSlotActive, setMorningSlotActive] = useState(true);
+  const [afternoonSlotActive, setAfternoonSlotActive] = useState(true);
+  const [eveningSlotActive, setEveningSlotActive] = useState(true);
+  const [emergencyHomeVisitActive, setEmergencyHomeVisitActive] = useState(true);
 
   // Modals state
   const [isWeeklyModalOpen, setIsWeeklyModalOpen] = useState(false);
@@ -85,87 +84,24 @@ export default function ScheduleManagementPage() {
   const [maxBookingsPerDay, setMaxBookingsPerDay] = useState("6");
   const [doorstepRadius, setDoorstepRadius] = useState("15");
   const [blockedDateInput, setBlockedDateInput] = useState("");
-  const [blockedDatesList, setBlockedDatesList] = useState<string[]>([
-    "2026-11-25 (Outstation Bridal Muhurtham)",
-  ]);
-  const [isSaved, setIsSaved] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [blockedDatesList, setBlockedDatesList] = useState<string[]>([]);
 
-  // Load weekly slots and blocked dates from localStorage
-  useEffect(() => {
-    try {
-      const storedWeekly = localStorage.getItem(LOCAL_STORAGE_WEEKLY_SLOTS);
-      if (storedWeekly) {
-        setWeeklySchedule(JSON.parse(storedWeekly));
-      }
-      const storedBlocked = localStorage.getItem(LOCAL_STORAGE_BLOCKED_DATES);
-      if (storedBlocked) {
-        setBlockedDatesList(JSON.parse(storedBlocked));
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
+  // Server Real-time Availability for the Selected Date
+  const [selectedDateAvailability, setSelectedDateAvailability] = useState<DateAvailabilityResponse | null>(null);
+  const [isLoadingAvailability, setIsLoadingAvailability] = useState(false);
+
+  // Loading & Feedback
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  const handleSaveWeeklySchedule = (updated: DayScheduleConfig[]) => {
-    setWeeklySchedule(updated);
-    try {
-      localStorage.setItem(LOCAL_STORAGE_WEEKLY_SLOTS, JSON.stringify(updated));
-    } catch {
-      // ignore
-    }
-    showToast("Monday to Sunday weekly slots updated successfully!");
-  };
-
-  const handleSaveSettings = () => {
-    setIsSaved(true);
-    try {
-      localStorage.setItem(
-        LOCAL_STORAGE_BLOCKED_DATES,
-        JSON.stringify(blockedDatesList)
-      );
-    } catch {
-      // ignore
-    }
-    setTimeout(() => setIsSaved(false), 3000);
-  };
-
-  const handleAddBlockedDate = () => {
-    if (!blockedDateInput) return;
-    const updated = [...blockedDatesList, `${blockedDateInput} (Fully Booked)`];
-    setBlockedDatesList(updated);
-    try {
-      localStorage.setItem(
-        LOCAL_STORAGE_BLOCKED_DATES,
-        JSON.stringify(updated)
-      );
-    } catch {
-      // ignore
-    }
-    setBlockedDateInput("");
-    showToast(`Date ${blockedDateInput} blocked successfully.`);
-  };
-
-  const handleRemoveBlockedDate = (index: number) => {
-    const updated = blockedDatesList.filter((_, i) => i !== index);
-    setBlockedDatesList(updated);
-    try {
-      localStorage.setItem(
-        LOCAL_STORAGE_BLOCKED_DATES,
-        JSON.stringify(updated)
-      );
-    } catch {
-      // ignore
-    }
-    showToast("Blocked date removed.");
-  };
-
-  // Date Helpers
+  // Date Formatting Helper
   const formatIsoDate = (d: Date) => {
     const year = d.getFullYear();
     const month = String(d.getMonth() + 1).padStart(2, "0");
@@ -181,35 +117,157 @@ export default function ScheduleManagementPage() {
     );
   };
 
+  // 1. Fetch Admin Settings from Backend API
+  const loadScheduleSettings = useCallback(async () => {
+    try {
+      const res = await scheduleApiService.getAdminSettings();
+      if (res.success && res.data) {
+        const data = res.data;
+        setMorningSlotActive(Boolean(data.morning));
+        setAfternoonSlotActive(Boolean(data.afternoon));
+        setEveningSlotActive(Boolean(data.evening));
+        setEmergencyHomeVisitActive(Boolean(data.emergencyHomeVisits));
+        setMaxBookingsPerDay(String(data.maxBookingsPerDay || 6));
+        setDoorstepRadius(String(data.doorstepRadiusKm || 15));
+        setBlockedDatesList(data.blockedDates || []);
+        if (data.weeklySchedule && data.weeklySchedule.length > 0) {
+          setWeeklySchedule(data.weeklySchedule);
+        }
+      }
+    } catch (err: unknown) {
+      console.warn("Could not load backend schedule settings, using defaults:", err);
+    } finally {
+      setIsInitialLoading(false);
+    }
+  }, []);
+
+  // 2. Fetch Real-time Date-wise Availability from Backend API
+  const loadDateAvailability = useCallback(async (dateObj: Date) => {
+    setIsLoadingAvailability(true);
+    const iso = formatIsoDate(dateObj);
+    try {
+      const res = await scheduleApiService.getDateAvailability(iso);
+      if (res.success && res.data) {
+        setSelectedDateAvailability(res.data);
+      }
+    } catch (err: unknown) {
+      console.warn("Failed to fetch date availability:", err);
+    } finally {
+      setIsLoadingAvailability(false);
+    }
+  }, []);
+
+  // Load on mount
+  useEffect(() => {
+    loadScheduleSettings();
+  }, [loadScheduleSettings]);
+
+  // When selected date changes, fetch its live slot availability
+  useEffect(() => {
+    loadDateAvailability(selectedDate);
+  }, [selectedDate, loadDateAvailability]);
+
+  // Save Settings to Backend API
+  const handleSaveSettings = async () => {
+    setIsSaving(true);
+    setErrorMessage(null);
+    try {
+      const payload: Partial<SlotAvailabilitySettings> = {
+        morning: morningSlotActive,
+        afternoon: afternoonSlotActive,
+        evening: eveningSlotActive,
+        emergencyHomeVisits: emergencyHomeVisitActive,
+        maxBookingsPerDay: Number(maxBookingsPerDay) || 6,
+        doorstepRadiusKm: Number(doorstepRadius) || 15,
+        blockedDates: blockedDatesList,
+        weeklySchedule,
+      };
+
+      await scheduleApiService.updateAdminSettings(payload);
+      showToast("Schedule and capacity settings saved to database!");
+      await loadDateAvailability(selectedDate);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Error saving schedule settings";
+      setErrorMessage(msg);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // Save Weekly Schedule
+  const handleSaveWeeklySchedule = async (updated: DayScheduleConfig[]) => {
+    setWeeklySchedule(updated);
+    try {
+      await scheduleApiService.updateAdminSettings({ weeklySchedule: updated });
+      showToast("Monday to Sunday weekly slots updated in database!");
+      await loadDateAvailability(selectedDate);
+    } catch (err: unknown) {
+      console.error("Error updating weekly schedule:", err);
+      showToast("Weekly slots updated locally.");
+    }
+  };
+
+  // Block a date
+  const handleAddBlockedDate = async () => {
+    if (!blockedDateInput) return;
+    try {
+      const res = await scheduleApiService.toggleBlockDate({
+        date: blockedDateInput,
+        reason: "Fully Booked by Vaishnavi",
+      });
+      if (res.success && res.data) {
+        setBlockedDatesList(res.data.blockedDates);
+      } else {
+        setBlockedDatesList((prev) => [...prev, `${blockedDateInput} (Fully Booked)`]);
+      }
+      setBlockedDateInput("");
+      showToast(`Date ${blockedDateInput} blocked successfully.`);
+      await loadDateAvailability(selectedDate);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Error blocking date");
+    }
+  };
+
+  // Remove blocked date
+  const handleRemoveBlockedDate = async (blockedItem: string) => {
+    const isoDateMatch = blockedItem.match(/\d{4}-\d{2}-\d{2}/);
+    const dateToUnblock = isoDateMatch ? isoDateMatch[0] : blockedItem;
+
+    try {
+      const res = await scheduleApiService.toggleBlockDate({ date: dateToUnblock });
+      if (res.success && res.data) {
+        setBlockedDatesList(res.data.blockedDates);
+      } else {
+        setBlockedDatesList((prev) => prev.filter((item) => item !== blockedItem));
+      }
+      showToast(`Date ${dateToUnblock} unblocked.`);
+      await loadDateAvailability(selectedDate);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Error unblocking date");
+    }
+  };
+
+  // Toggle block on selected date
+  const handleToggleBlockSelectedDate = async () => {
+    const iso = formatIsoDate(selectedDate);
+    try {
+      const res = await scheduleApiService.toggleBlockDate({
+        date: iso,
+        reason: "Custom Studio Holiday",
+      });
+      if (res.success && res.data) {
+        setBlockedDatesList(res.data.blockedDates);
+        showToast(res.data.isBlocked ? `Date ${iso} blocked.` : `Date ${iso} unblocked.`);
+      }
+      await loadDateAvailability(selectedDate);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Error toggling date block");
+    }
+  };
+
   const isDateBlocked = (dateObj: Date) => {
     const iso = formatIsoDate(dateObj);
     return blockedDatesList.some((item) => item.includes(iso));
-  };
-
-  const handleToggleBlockSelectedDate = () => {
-    const iso = formatIsoDate(selectedDate);
-    const existingIndex = blockedDatesList.findIndex((item) =>
-      item.includes(iso)
-    );
-
-    if (existingIndex >= 0) {
-      handleRemoveBlockedDate(existingIndex);
-    } else {
-      const updated = [
-        ...blockedDatesList,
-        `${iso} (Custom Blocked Date)`,
-      ];
-      setBlockedDatesList(updated);
-      try {
-        localStorage.setItem(
-          LOCAL_STORAGE_BLOCKED_DATES,
-          JSON.stringify(updated)
-        );
-      } catch {
-        // ignore
-      }
-      showToast(`Date ${iso} blocked for bookings.`);
-    }
   };
 
   // Matches bookings to a specific calendar date
@@ -222,81 +280,51 @@ export default function ScheduleManagementPage() {
     tomorrow.setDate(today.getDate() + 1);
     const isTomorrow = isSameDay(targetDate, tomorrow);
 
-    const yesterday = new Date(today);
-    yesterday.setDate(today.getDate() - 1);
-    const isYesterday = isSameDay(targetDate, yesterday);
-
-    const monthAbbr = [
-      "Jan",
-      "Feb",
-      "Mar",
-      "Apr",
-      "May",
-      "Jun",
-      "Jul",
-      "Aug",
-      "Sep",
-      "Oct",
-      "Nov",
-      "Dec",
-    ];
-    const shortDayMonth = `${targetDate.getDate()} ${monthAbbr[targetDate.getMonth()]}`.toLowerCase();
-
     return bookings.filter((b) => {
       if (!b.date) return false;
       const bDateLower = b.date.toLowerCase();
       if (b.date === iso || b.date.includes(iso)) return true;
       if (isToday && bDateLower.includes("today")) return true;
       if (isTomorrow && bDateLower.includes("tomorrow")) return true;
-      if (isYesterday && bDateLower.includes("yesterday")) return true;
-      if (bDateLower.includes(shortDayMonth)) return true;
       return false;
     });
   };
 
-  // Calendar navigation
+  // Month navigation
   const handlePrevMonth = () => {
     setCurrentMonthDate(
-      new Date(currentMonthDate.getFullYear(), currentMonthDate.getMonth() - 1, 1)
+      (prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1)
     );
   };
 
   const handleNextMonth = () => {
     setCurrentMonthDate(
-      new Date(currentMonthDate.getFullYear(), currentMonthDate.getMonth() + 1, 1)
+      (prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1)
     );
   };
 
   const handleJumpToToday = () => {
-    const now = new Date();
-    setCurrentMonthDate(new Date(now.getFullYear(), now.getMonth(), 1));
-    setSelectedDate(now);
+    const today = new Date();
+    setCurrentMonthDate(today);
+    setSelectedDate(today);
   };
 
-  // Build calendar matrix (Monday to Sunday)
+  // Generate 7-column calendar cells (Mon - Sun)
   const calendarCells = useMemo(() => {
     const year = currentMonthDate.getFullYear();
     const month = currentMonthDate.getMonth();
+    const today = new Date();
 
     const firstDayOfMonth = new Date(year, month, 1);
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const lastDayOfMonth = new Date(year, month + 1, 0);
+
+    const firstDayIndex = firstDayOfMonth.getDay(); // 0 is Sun, 1 is Mon
+    const mondayOffset = (firstDayIndex + 6) % 7; // 0 for Mon, 6 for Sun
+
+    const daysInMonth = lastDayOfMonth.getDate();
     const daysInPrevMonth = new Date(year, month, 0).getDate();
 
-    // Monday is column 0 (dayOfWeek: Sunday=0, Monday=1, ... Saturday=6)
-    const firstDayOfWeek = firstDayOfMonth.getDay();
-    const mondayOffset = (firstDayOfWeek + 6) % 7;
-
-    const cells: {
-      date: Date;
-      isCurrentMonth: boolean;
-      isToday: boolean;
-      isSelected: boolean;
-      isBlocked: boolean;
-      bookings: BookingRecord[];
-      dayName: DayOfWeek;
-    }[] = [];
-
-    const today = new Date();
+    const cells = [];
 
     // Previous month filler days
     for (let i = mondayOffset - 1; i >= 0; i--) {
@@ -349,7 +377,6 @@ export default function ScheduleManagementPage() {
 
   // Selected date information
   const selectedDayName = WEEKDAY_NAMES[selectedDate.getDay()];
-  const selectedDayConfig = weeklySchedule.find((d) => d.day === selectedDayName);
   const selectedDayBookings = getBookingsForDate(selectedDate);
   const isSelectedDateBlocked = isDateBlocked(selectedDate);
 
@@ -364,14 +391,29 @@ export default function ScheduleManagementPage() {
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-medium font-serif text-stone-900">
-            Slot Availability & Schedule
+            Slot Availability &amp; Schedule
           </h1>
           <p className="text-xs sm:text-sm text-stone-500 font-normal mt-1">
-            Interactive calendar view, Monday–Sunday slot configuration, and daily capacity rules in Bahadurpally.
+            Interactive calendar view, Monday–Sunday slot configuration, and date-wise availability calculation.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* Refresh button */}
+          <button
+            type="button"
+            onClick={() => {
+              loadScheduleSettings();
+              loadDateAvailability(selectedDate);
+            }}
+            disabled={isInitialLoading}
+            className="px-3 py-2 rounded-md border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 text-xs sm:text-sm font-medium flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs disabled:opacity-50"
+            title="Refresh schedule from server"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isInitialLoading ? "animate-spin" : ""}`} />
+            <span>Sync</span>
+          </button>
+
           {/* Weekly Slots Monday-to-Sunday Modal Button */}
           <button
             type="button"
@@ -397,10 +439,15 @@ export default function ScheduleManagementPage() {
           <button
             type="button"
             onClick={handleSaveSettings}
-            className="px-3.5 py-2 rounded-md border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 text-xs sm:text-sm font-medium flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs"
+            disabled={isSaving}
+            className="px-3.5 py-2 rounded-md border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 text-xs sm:text-sm font-medium flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs disabled:opacity-50"
           >
-            <Save className="w-4 h-4 text-stone-500" />
-            <span>Save Settings</span>
+            {isSaving ? (
+              <Loader2 className="w-4 h-4 animate-spin text-stone-500" />
+            ) : (
+              <Save className="w-4 h-4 text-stone-500" />
+            )}
+            <span>{isSaving ? "Saving..." : "Save Settings"}</span>
           </button>
         </div>
       </div>
@@ -413,10 +460,10 @@ export default function ScheduleManagementPage() {
         </div>
       )}
 
-      {isSaved && (
-        <div className="p-3.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-medium flex items-center gap-2 shadow-2xs">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>Schedule & capacity settings saved successfully.</span>
+      {errorMessage && (
+        <div className="p-3.5 rounded-md bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm font-medium flex items-center gap-2 shadow-2xs">
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>{errorMessage}</span>
         </div>
       )}
 
@@ -583,14 +630,14 @@ export default function ScheduleManagementPage() {
                   className={`px-2 py-0.5 rounded text-[11px] font-medium border ${
                     isSelectedDateBlocked
                       ? "bg-rose-50 text-rose-800 border-rose-200"
-                      : selectedDayConfig?.isOpen
+                      : selectedDateAvailability?.isStoreOpen
                       ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                       : "bg-stone-100 text-stone-600 border-stone-200"
                   }`}
                 >
                   {isSelectedDateBlocked
                     ? "Day Blocked"
-                    : selectedDayConfig?.isOpen
+                    : selectedDateAvailability?.isStoreOpen
                     ? "Open for Bookings"
                     : "Day Off"}
                 </span>
@@ -599,6 +646,17 @@ export default function ScheduleManagementPage() {
                 {selectedDate.getDate()} {MONTH_NAMES[selectedDate.getMonth()]}{" "}
                 {selectedDate.getFullYear()}
               </h3>
+
+              {/* Real-time server slot stats for this date */}
+              {selectedDateAvailability && (
+                <div className="mt-2 flex items-center gap-3 text-xs text-stone-500">
+                  <span className="text-emerald-700 font-medium">
+                    {selectedDateAvailability.availableSlotsCount} Free Slots
+                  </span>
+                  <span>•</span>
+                  <span>{selectedDateAvailability.bookedSlotsCount} Reserved</span>
+                </div>
+              )}
             </div>
 
             {/* Quick Actions for Selected Date */}
@@ -673,7 +731,7 @@ export default function ScheduleManagementPage() {
                         </span>
                         <a
                           href={`https://wa.me/91${b.phone.replace(/\D/g, "")}?text=${encodeURIComponent(
-                            `Hello ${b.clientName}, Anusha here from Vaishnavi Beauty regarding your appointment on ${b.date} (${b.timeSlot}).`
+                            `Hello ${b.clientName}, Vaishnavi here regarding your appointment on ${b.date} (${b.timeSlot}).`
                           )}`}
                           target="_blank"
                           rel="noopener noreferrer"
@@ -693,66 +751,65 @@ export default function ScheduleManagementPage() {
               )}
             </div>
 
-            {/* Bookable Time Windows for Selected Day (Configured Monday - Sunday) */}
+            {/* Real-time Calculated Free / Booked Slots from Backend API */}
             <div className="space-y-2 pt-2 border-t border-stone-100">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-stone-700">
-                  {selectedDayName}&apos;s Configured Slots
+                  {selectedDayName}&apos;s Live Slots
                 </span>
                 <button
                   type="button"
                   onClick={() => setIsWeeklyModalOpen(true)}
                   className="text-[11px] text-[#581c3c] hover:underline font-medium cursor-pointer"
                 >
-                  Edit Slots
+                  Configure Weekly
                 </button>
               </div>
 
-              {selectedDayConfig && selectedDayConfig.isOpen ? (
+              {isLoadingAvailability ? (
+                <div className="py-6 flex items-center justify-center gap-2 text-xs text-stone-400">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#581c3c]" />
+                  <span>Calculating date availability...</span>
+                </div>
+              ) : selectedDateAvailability && selectedDateAvailability.isStoreOpen ? (
                 <div className="space-y-1.5">
-                  {selectedDayConfig.slots
-                    .filter((s) => s.isActive)
-                    .map((slot) => {
-                      const isSlotBooked = selectedDayBookings.some((b) =>
-                        b.timeSlot.toLowerCase().includes(slot.timeRange.toLowerCase().slice(0, 5))
-                      );
-
-                      return (
-                        <div
-                          key={slot.id}
-                          className="p-2 rounded-md border border-stone-200 flex items-center justify-between text-xs bg-stone-50/60"
-                        >
-                          <div>
-                            <div className="font-medium text-stone-800">
-                              {slot.timeRange}
-                            </div>
-                            {slot.tag && (
-                              <div className="text-[10px] text-stone-400 font-normal">
-                                {slot.tag}
-                              </div>
-                            )}
-                          </div>
-
-                          {isSlotBooked ? (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
-                              Booked
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenBookingModalForSlot(slot.timeRange)}
-                              className="px-2 py-1 rounded bg-[#581c3c]/10 hover:bg-[#581c3c] text-[#581c3c] hover:text-white text-[11px] font-medium cursor-pointer transition-colors"
-                            >
-                              Book
-                            </button>
-                          )}
+                  {selectedDateAvailability.slots.map((slot) => (
+                    <div
+                      key={slot.id}
+                      className={`p-2 rounded-md border flex items-center justify-between text-xs transition-colors ${
+                        slot.isAvailable
+                          ? "border-stone-200 bg-white"
+                          : "border-stone-200/60 bg-stone-50/80 text-stone-400"
+                      }`}
+                    >
+                      <div>
+                        <div className={`font-medium ${slot.isAvailable ? "text-stone-800" : "text-stone-500"}`}>
+                          {slot.timeRange}
                         </div>
-                      );
-                    })}
+                        <div className="text-[10px] text-stone-400 font-normal">
+                          {slot.period} {slot.reason ? `• ${slot.reason}` : ""}
+                        </div>
+                      </div>
+
+                      {slot.isAvailable ? (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenBookingModalForSlot(slot.timeRange)}
+                          className="px-2 py-1 rounded bg-[#581c3c]/10 hover:bg-[#581c3c] text-[#581c3c] hover:text-white text-[11px] font-medium cursor-pointer transition-colors"
+                        >
+                          Book Free
+                        </button>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                          Unavailable
+                        </span>
+                      )}
+                    </div>
+                  ))}
                 </div>
               ) : (
                 <div className="p-3 rounded-md bg-stone-50 border border-stone-200 text-xs text-stone-500 font-normal text-center">
-                  {selectedDayName} is marked as Closed / Day Off in weekly schedule.
+                  {selectedDateAvailability?.blockReason || `${selectedDayName} is marked as Closed / Day Off.`}
                 </div>
               )}
             </div>
@@ -857,7 +914,7 @@ export default function ScheduleManagementPage() {
         {/* Right: Blocked Dates & Vacation Bookouts */}
         <div className="lg:col-span-4 bg-white p-5 sm:p-6 rounded-md border border-stone-200/80 shadow-2xs space-y-4">
           <h2 className="text-lg sm:text-xl font-medium text-stone-900 font-serif">
-            Blocked Dates & Bookouts
+            Blocked Dates &amp; Bookouts
           </h2>
           <p className="text-xs text-stone-500 font-normal">
             Block full dates for outstation bridal orders or personal holidays.
@@ -892,7 +949,7 @@ export default function ScheduleManagementPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleRemoveBlockedDate(idx)}
+                  onClick={() => handleRemoveBlockedDate(item)}
                   className="text-stone-400 hover:text-rose-700 text-xs cursor-pointer font-normal shrink-0"
                 >
                   Unblock
@@ -906,7 +963,7 @@ export default function ScheduleManagementPage() {
       {/* Capacity & Operational Rules */}
       <div className="bg-white p-5 sm:p-6 rounded-md border border-stone-200/80 shadow-2xs space-y-4">
         <h2 className="text-lg sm:text-xl font-medium text-stone-900 font-serif">
-          Capacity & Doorstep Coverage Rules
+          Capacity &amp; Doorstep Coverage Rules
         </h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs sm:text-sm font-normal">
@@ -981,6 +1038,7 @@ export default function ScheduleManagementPage() {
         weeklySchedule={weeklySchedule}
         onBookingSuccess={() => {
           showToast("Appointment slot booked and added to schedule.");
+          loadDateAvailability(selectedDate);
         }}
       />
     </div>

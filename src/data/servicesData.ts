@@ -16,6 +16,7 @@ export const BUSINESS_INFO = {
   rating: 4.94,
   totalBookings: "1,200+",
   experienceYears: "6+ Years",
+  upiNumber: "1234567890"
 };
 
 export const CATEGORIES: ServiceCategory[] = [
