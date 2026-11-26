@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useAdmin } from "../AdminContext";
 import { BUSINESS_INFO } from "@/data/servicesData";
+import { authApiService } from "@/services/auth.service";
 
 export default function AdminLoginPage() {
   const router = useRouter();
@@ -51,22 +52,18 @@ export default function AdminLoginPage() {
     setIsLoading(true);
 
     try {
-      const backendUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5001";
-      const response = await fetch(`${backendUrl}/api/admin/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: cleanUsername, password: cleanPassword }),
+      const res = await authApiService.adminLogin({
+        username: cleanUsername,
+        password: cleanPassword,
       });
 
-      const data = await response.json();
-
-      if (response.ok && data.success && data.data?.token) {
+      if (res.success && res.data?.token) {
         setIsSuccess(true);
-        loginAdmin(data.data.token, data.data.user);
+        loginAdmin(res.data.token, res.data.user);
         setTimeout(() => router.push("/admin"), 600);
         return;
       } else {
-        throw new Error(data.message || "Invalid administrator credentials");
+        throw new Error(res.message || "Invalid administrator credentials");
       }
     } catch (err: unknown) {
       // Offline fallback

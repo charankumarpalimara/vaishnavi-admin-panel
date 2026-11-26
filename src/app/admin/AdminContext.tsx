@@ -6,6 +6,7 @@ import {
   CATEGORIES as INITIAL_ALL_CATEGORIES,
 } from "@/data/servicesData";
 import { ServiceItem, ServiceCategory } from "@/types";
+import { authApiService } from "@/services/auth.service";
 
 export interface BookingRecord {
   id: string;
@@ -183,11 +184,10 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
   // Load from localStorage on client mount
   useEffect(() => {
     try {
-      const storedToken = localStorage.getItem("vaishnavi_admin_token");
-      const storedUser = localStorage.getItem("vaishnavi_admin_user");
-      if (storedToken && storedUser) {
+      const { token, user } = authApiService.getAdminSession();
+      if (token && user) {
         setIsAuthenticated(true);
-        setAdminUser(JSON.parse(storedUser));
+        setAdminUser(user);
       }
 
       const storedBookings = localStorage.getItem(LOCAL_STORAGE_BOOKINGS);
@@ -212,23 +212,13 @@ export const AdminProvider = ({ children }: { children: ReactNode }) => {
   const loginAdmin = (token: string, user: AdminUser) => {
     setIsAuthenticated(true);
     setAdminUser(user);
-    try {
-      localStorage.setItem("vaishnavi_admin_token", token);
-      localStorage.setItem("vaishnavi_admin_user", JSON.stringify(user));
-    } catch {
-      // ignore
-    }
+    authApiService.saveAdminSession(token, user);
   };
 
   const logoutAdmin = () => {
     setIsAuthenticated(false);
     setAdminUser(null);
-    try {
-      localStorage.removeItem("vaishnavi_admin_token");
-      localStorage.removeItem("vaishnavi_admin_user");
-    } catch {
-      // ignore
-    }
+    authApiService.clearAdminSession();
     window.location.href = "/admin/login";
   };
 

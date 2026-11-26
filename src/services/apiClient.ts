@@ -3,7 +3,10 @@ const API_BASE_URL =
 
 function getAuthToken(): string | null {
   if (typeof window === "undefined") return null;
-  return localStorage.getItem("vaishnavi_admin_token");
+  return (
+    localStorage.getItem("vaishnavi_admin_token") ||
+    localStorage.getItem("vaishnavi_user_token")
+  );
 }
 
 function getHeaders(customHeaders: Record<string, string> = {}): Record<string, string> {
