@@ -20,6 +20,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { BUSINESS_INFO } from "@/data/servicesData";
+import { uploadApiService } from "@/services/upload.service";
 import { compressImageFile } from "@/utils/imageCompressor";
 
 const LOCAL_STORAGE_PROFILE = "vaishnavi_admin_profile";
@@ -125,21 +126,28 @@ export default function AdminProfilePage() {
     }
 
     try {
-      const optimizedDataUrl = await compressImageFile(file, 800, 800, 0.85);
-      if (optimizedDataUrl) {
-        setProfile((prev) => ({ ...prev, photoUrl: optimizedDataUrl }));
-        showToast("Profile photo updated.");
-      }
-    } catch {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const dataUrl = event.target?.result as string;
-        if (dataUrl) {
-          setProfile((prev) => ({ ...prev, photoUrl: dataUrl }));
+      const cloudinaryUrl = await uploadApiService.uploadImage(file, "vaishnavi-beauty/profiles");
+      setProfile((prev) => ({ ...prev, photoUrl: cloudinaryUrl }));
+      showToast("Profile photo uploaded to Cloudinary.");
+    } catch (uploadErr) {
+      console.warn("Cloudinary upload failed, falling back to local compression:", uploadErr);
+      try {
+        const optimizedDataUrl = await compressImageFile(file, 800, 800, 0.85);
+        if (optimizedDataUrl) {
+          setProfile((prev) => ({ ...prev, photoUrl: optimizedDataUrl }));
           showToast("Profile photo updated.");
         }
-      };
-      reader.readAsDataURL(file);
+      } catch {
+        const reader = new FileReader();
+        reader.onload = (event) => {
+          const dataUrl = event.target?.result as string;
+          if (dataUrl) {
+            setProfile((prev) => ({ ...prev, photoUrl: dataUrl }));
+            showToast("Profile photo updated.");
+          }
+        };
+        reader.readAsDataURL(file);
+      }
     }
   };
 

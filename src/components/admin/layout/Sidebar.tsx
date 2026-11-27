@@ -16,6 +16,7 @@ import {
   X,
   User,
   LogOut,
+  Image as ImageIcon,
 } from "lucide-react";
 import { useAdmin } from "@/app/admin/AdminContext";
 import { BUSINESS_INFO } from "@/data/servicesData";
@@ -53,6 +54,13 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       href: "/admin/bookings",
       icon: Calendar,
       badge: stats.pending > 0 ? `${stats.pending} new` : null,
+      exact: false,
+    },
+    {
+      name: "Promotional Banners",
+      href: "/admin/banners",
+      icon: ImageIcon,
+      badge: null,
       exact: false,
     },
     {

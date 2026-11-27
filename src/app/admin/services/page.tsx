@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import Image from "next/image";
-import { Plus, Search, Clock, Edit2, Trash2, Sparkle, RefreshCw, Loader2, AlertCircle } from "lucide-react";
+import { Plus, Search, Clock, Edit2, Trash2, Sparkles, RefreshCw, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
 import { DataTable, ColumnDef } from "@/components/ui";
 import { ServiceModal } from "@/components/admin";
 import { ServiceItem, ServiceCategory } from "@/types";
@@ -24,6 +24,8 @@ export default function ServicesManagementPage() {
   const [categoriesList, setCategoriesList] = useState<ServiceCategory[]>([]);
   const [serverStats, setServerStats] = useState<ServiceStatsDto>({
     totalServices: 0,
+    activeCount: 0,
+    inactiveCount: 0,
     activeCategoriesCount: 0,
     popularCount: 0,
     minPrice: 0,
@@ -36,6 +38,7 @@ export default function ServicesManagementPage() {
 
   // Filters
   const [selectedCategory, setSelectedCategory] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
 
   // Pagination State
@@ -83,7 +86,13 @@ export default function ServicesManagementPage() {
   }, []);
 
   // Fetch Services & Server-computed Stats from backend (Admin Endpoint)
-  const loadServices = useCallback(async (page: number, limit: number, category: string, search: string) => {
+  const loadServices = useCallback(async (
+    page: number,
+    limit: number,
+    category: string,
+    search: string,
+    status: string
+  ) => {
     setIsLoading(true);
     setFetchError(null);
 
@@ -93,6 +102,7 @@ export default function ServicesManagementPage() {
         limit,
         category: category !== "all" ? category : undefined,
         search: search.trim() || undefined,
+        isActive: status === "all" ? undefined : status === "active",
       });
 
       if (response.success && Array.isArray(response.data)) {
@@ -117,11 +127,11 @@ export default function ServicesManagementPage() {
 
   // Reactive fetch when filters or pagination changes
   useEffect(() => {
-    loadServices(currentPage, pageSize, selectedCategory, searchQuery);
-  }, [loadServices, currentPage, pageSize, selectedCategory, searchQuery]);
+    loadServices(currentPage, pageSize, selectedCategory, searchQuery, statusFilter);
+  }, [loadServices, currentPage, pageSize, selectedCategory, searchQuery, statusFilter]);
 
   const categoryFilterList = useMemo(() => {
-    return [{ id: "all", name: "All Services" }, ...categoriesList];
+    return [{ id: "all", name: "All Categories" }, ...categoriesList];
   }, [categoriesList]);
 
   const handleOpenCreateModal = () => {
@@ -137,7 +147,7 @@ export default function ServicesManagementPage() {
   };
 
   const handleSaveService = async (
-    serviceData: Omit<ServiceItem, "id">,
+    serviceData: Omit<ServiceItem, "id"> & { imageFile?: File },
     id?: string
   ) => {
     try {
@@ -154,6 +164,8 @@ export default function ServicesManagementPage() {
           image: serviceData.image,
           isPopular: serviceData.isPopular,
           tag: serviceData.tag,
+          isActive: serviceData.isActive,
+          imageFile: serviceData.imageFile,
         });
       } else if (serviceModalMode === "edit" && id) {
         await servicesApiService.updateService(id, {
@@ -168,11 +180,13 @@ export default function ServicesManagementPage() {
           image: serviceData.image,
           isPopular: serviceData.isPopular,
           tag: serviceData.tag,
+          isActive: serviceData.isActive,
+          imageFile: serviceData.imageFile,
         });
       }
 
       setIsServiceModalOpen(false);
-      await loadServices(currentPage, pageSize, selectedCategory, searchQuery);
+      await loadServices(currentPage, pageSize, selectedCategory, searchQuery, statusFilter);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : "Error saving service");
     }
@@ -183,7 +197,7 @@ export default function ServicesManagementPage() {
     try {
       await servicesApiService.deleteService(serviceToDelete.id);
       setServiceToDelete(null);
-      await loadServices(currentPage, pageSize, selectedCategory, searchQuery);
+      await loadServices(currentPage, pageSize, selectedCategory, searchQuery, statusFilter);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : "Error deleting service");
     }
@@ -194,7 +208,7 @@ export default function ServicesManagementPage() {
     {
       key: "title",
       header: "Service",
-      sortable: true,
+      // sortable: true,
       sortValue: (svc) => svc.title,
       render: (svc) => (
         <div className="flex items-center gap-3">
@@ -220,7 +234,7 @@ export default function ServicesManagementPage() {
               </span>
               {svc.tag && (
                 <span className="text-[10px] px-1.5 py-0.5 rounded-sm font-medium bg-amber-50 text-amber-800 border border-amber-200 inline-flex items-center gap-0.5">
-                  <Sparkle className="w-2.5 h-2.5 text-amber-600 fill-amber-500" />
+                  <Sparkles className="w-2.5 h-2.5 text-amber-600 fill-amber-500" />
                   <span>{svc.tag}</span>
                 </span>
               )}
@@ -235,7 +249,7 @@ export default function ServicesManagementPage() {
     {
       key: "categoryName",
       header: "Category",
-      sortable: true,
+      // sortable: true,
       render: (svc) => (
         <span className="bg-stone-100 text-stone-700 px-2.5 py-1 rounded-md text-xs font-normal">
           {svc.categoryName}
@@ -245,7 +259,7 @@ export default function ServicesManagementPage() {
     {
       key: "durationMinutes",
       header: "Duration",
-      sortable: true,
+      // sortable: true,
       sortValue: (svc) => svc.durationMinutes,
       render: (svc) => (
         <span className="flex items-center gap-1.5 text-xs sm:text-sm text-stone-600 font-normal">
@@ -257,7 +271,7 @@ export default function ServicesManagementPage() {
     {
       key: "price",
       header: "Price",
-      sortable: true,
+      // sortable: true,
       sortValue: (svc) => svc.price,
       render: (svc) => (
         <div>
@@ -271,6 +285,24 @@ export default function ServicesManagementPage() {
           )}
         </div>
       ),
+    },
+    {
+      key: "isActive",
+      header: "Status",
+      // sortable: true,
+      sortValue: (svc) => (svc.isActive !== false ? 1 : 0),
+      render: (svc) =>
+        svc.isActive !== false ? (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+            Active
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-stone-100 text-stone-600 border border-stone-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-stone-400" />
+            Inactive
+          </span>
+        ),
     },
     {
       key: "actions",
@@ -317,7 +349,7 @@ export default function ServicesManagementPage() {
         <div className="flex items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
-            onClick={() => loadServices(currentPage, pageSize, selectedCategory, searchQuery)}
+            onClick={() => loadServices(currentPage, pageSize, selectedCategory, searchQuery, statusFilter)}
             disabled={isLoading}
             className="inline-flex items-center gap-1.5 px-3 py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer disabled:opacity-50"
             title="Refresh services from server"
@@ -345,7 +377,7 @@ export default function ServicesManagementPage() {
             <span>{fetchError}</span>
           </div>
           <button
-            onClick={() => loadServices(currentPage, pageSize, selectedCategory, searchQuery)}
+            onClick={() => loadServices(currentPage, pageSize, selectedCategory, searchQuery, statusFilter)}
             className="underline font-medium hover:text-rose-950"
           >
             Retry
@@ -353,54 +385,48 @@ export default function ServicesManagementPage() {
         </div>
       )}
 
-      {/* Server Stats Dashboard - Generated directly from backend API */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-4 sm:p-5 rounded-md border border-stone-200/80 shadow-2xs">
-          <div className="text-stone-500 text-xs sm:text-sm font-normal">
-            Total Services
+      {/* KPI Stats Cards - Total, Active, Inactive Only */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {/* Total Services */}
+        <div className="bg-white p-5 rounded-md border border-stone-200/80 shadow-2xs">
+          <div className="flex items-center justify-between text-stone-500 text-xs sm:text-sm font-normal">
+            <span>Total Services</span>
+            <Sparkles className="w-4 h-4 text-[#581c3c]" />
           </div>
           <div className="mt-2 text-2xl sm:text-3xl font-medium text-stone-900 font-serif">
             {serverStats.totalServices}
           </div>
-          <div className="text-xs sm:text-sm text-stone-500 mt-1 font-normal">
-            Across {serverStats.activeCategoriesCount} active categories
-          </div>
+          {/* <div className="text-xs sm:text-sm text-stone-500 mt-1 font-normal">
+            Across {serverStats.activeCategoriesCount || 0} active categories
+          </div> */}
         </div>
 
-        <div className="bg-white p-4 sm:p-5 rounded-md border border-stone-200/80 shadow-2xs">
-          <div className="text-stone-500 text-xs sm:text-sm font-normal">
-            Popular Offerings
+        {/* Active Services */}
+        <div className="bg-white p-5 rounded-md border border-stone-200/80 shadow-2xs">
+          <div className="flex items-center justify-between text-stone-500 text-xs sm:text-sm font-normal">
+            <span>Active Services</span>
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="mt-2 text-2xl sm:text-3xl font-medium text-amber-700 font-serif">
-            {serverStats.popularCount}
+          <div className="mt-2 text-2xl sm:text-3xl font-medium text-emerald-700 font-serif">
+            {serverStats.activeCount ?? 0}
           </div>
-          <div className="text-xs sm:text-sm text-stone-500 mt-1 font-normal">
-            Featured with badges
-          </div>
+          {/* <div className="text-xs sm:text-sm text-stone-500 mt-1 font-normal">
+            Live in client catalog
+          </div> */}
         </div>
 
-        <div className="bg-white p-4 sm:p-5 rounded-md border border-stone-200/80 shadow-2xs">
-          <div className="text-stone-500 text-xs sm:text-sm font-normal">
-            Average Price
+        {/* Inactive Services */}
+        <div className="bg-white p-5 rounded-md border border-stone-200/80 shadow-2xs">
+          <div className="flex items-center justify-between text-stone-500 text-xs sm:text-sm font-normal">
+            <span>Inactive Services</span>
+            <AlertCircle className="w-4 h-4 text-stone-400" />
           </div>
-          <div className="mt-2 text-2xl sm:text-3xl font-medium text-[#581c3c] font-serif">
-            ₹{serverStats.avgPrice}
+          <div className="mt-2 text-2xl sm:text-3xl font-medium text-stone-600 font-serif">
+            {serverStats.inactiveCount ?? 0}
           </div>
-          <div className="text-xs sm:text-sm text-emerald-700 mt-1 font-normal">
-            Studio &amp; Doorstep average
-          </div>
-        </div>
-
-        <div className="bg-white p-4 sm:p-5 rounded-md border border-stone-200/80 shadow-2xs">
-          <div className="text-stone-500 text-xs sm:text-sm font-normal">
-            Price Range
-          </div>
-          <div className="mt-2 text-xl sm:text-2xl font-medium text-stone-900 font-serif truncate">
-            ₹{serverStats.minPrice} - ₹{serverStats.maxPrice}
-          </div>
-          <div className="text-xs sm:text-sm text-stone-500 mt-1 font-normal">
-            Min to max service pricing
-          </div>
+          {/* <div className="text-xs sm:text-sm text-stone-500 mt-1 font-normal">
+            Hidden from catalog
+          </div> */}
         </div>
       </div>
 
@@ -421,7 +447,7 @@ export default function ServicesManagementPage() {
           />
         </div>
 
-        {/* Category Filter Dropdown */}
+        {/* Category & Status Filter Dropdowns */}
         <div className="flex items-center gap-2">
           <select
             value={selectedCategory}
@@ -436,6 +462,19 @@ export default function ServicesManagementPage() {
                 {cat.name}
               </option>
             ))}
+          </select>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setCurrentPage(1);
+            }}
+            className="text-xs sm:text-sm py-2 px-3 bg-white border border-stone-200 rounded-md text-stone-700 focus:outline-none focus:border-[#581c3c] cursor-pointer"
+          >
+            <option value="all">All Status</option>
+            <option value="active">Active Only</option>
+            <option value="inactive">Inactive Only</option>
           </select>
         </div>
       </div>

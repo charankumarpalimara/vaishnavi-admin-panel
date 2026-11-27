@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import { X, Upload, AlertCircle, Sparkles } from "lucide-react";
 import { ServiceItem, ServiceCategory } from "@/types";
+import { uploadApiService } from "@/services/upload.service";
 import { compressImageFile } from "@/utils/imageCompressor";
 
 export interface ServiceModalProps {
@@ -12,7 +13,7 @@ export interface ServiceModalProps {
   service?: ServiceItem | null;
   categories: ServiceCategory[];
   onClose: () => void;
-  onSave: (serviceData: Omit<ServiceItem, "id">, id?: string) => void;
+  onSave: (serviceData: Omit<ServiceItem, "id"> & { imageFile?: File }, id?: string) => void;
 }
 
 const DEFAULT_SERVICE_IMAGE =
@@ -35,7 +36,9 @@ export function ServiceModal({
   const [inclusionsText, setInclusionsText] = useState("");
   const [tag, setTag] = useState("");
   const [isPopular, setIsPopular] = useState(false);
+  const [isActive, setIsActive] = useState(true);
   const [image, setImage] = useState("");
+  const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
   const [imageFileName, setImageFileName] = useState("");
   const [formError, setFormError] = useState("");
 
@@ -63,6 +66,7 @@ export function ServiceModal({
       );
       setTag(service.tag || "");
       setIsPopular(Boolean(service.isPopular));
+      setIsActive(service.isActive !== false);
       setImage(service.image || DEFAULT_SERVICE_IMAGE);
       setImageFileName(service.image ? "Current image loaded" : "");
       setFormError("");
@@ -79,7 +83,9 @@ export function ServiceModal({
       );
       setTag("");
       setIsPopular(false);
+      setIsActive(true);
       setImage(DEFAULT_SERVICE_IMAGE);
+      setSelectedImageFile(null);
       setImageFileName("");
       setFormError("");
     }
@@ -105,27 +111,22 @@ export function ServiceModal({
       return;
     }
 
+    // Local preview URL only - zero network/Cloudinary calls until admin clicks Save!
+    if (image.startsWith("blob:")) {
+      URL.revokeObjectURL(image);
+    }
+    const previewUrl = URL.createObjectURL(file);
+    setSelectedImageFile(file);
+    setImage(previewUrl);
     setImageFileName(file.name);
     setFormError("");
-
-    try {
-      const optimizedDataUrl = await compressImageFile(file, 1200, 1200, 0.85);
-      if (optimizedDataUrl) {
-        setImage(optimizedDataUrl);
-      }
-    } catch {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const result = event.target?.result as string;
-        if (result) {
-          setImage(result);
-        }
-      };
-      reader.readAsDataURL(file);
-    }
   };
 
   const handleRemoveImage = () => {
+    if (image.startsWith("blob:")) {
+      URL.revokeObjectURL(image);
+    }
+    setSelectedImageFile(null);
     setImage(DEFAULT_SERVICE_IMAGE);
     setImageFileName("");
     if (fileInputRef.current) {
@@ -166,7 +167,7 @@ export function ServiceModal({
       .map((item) => item.trim())
       .filter((item) => item.length > 0);
 
-    const serviceData: Omit<ServiceItem, "id"> = {
+    const serviceData: Omit<ServiceItem, "id"> & { imageFile?: File } = {
       title: title.trim(),
       categoryId: categoryId || (categories[0]?.id || "bridal"),
       categoryName,
@@ -185,9 +186,11 @@ export function ServiceModal({
         inclusions.length > 0
           ? inclusions
           : ["Professional tools & disposable kit", "Complete hygiene check"],
-      image: image || DEFAULT_SERVICE_IMAGE,
+      image: image && !image.startsWith("blob:") ? image : DEFAULT_SERVICE_IMAGE,
       tag: tag.trim() || undefined,
       isPopular: isPopular || Boolean(tag.trim()),
+      isActive,
+      imageFile: selectedImageFile || undefined,
     };
 
     onSave(serviceData, service?.id);
@@ -426,6 +429,42 @@ export function ServiceModal({
               <Sparkles className="w-3.5 h-3.5 text-amber-600" />
               <span>Mark as featured / popular service on customer homepage</span>
             </label>
+          </div>
+
+          {/* Status Radio Buttons */}
+          <div className="pt-2 border-t border-stone-100">
+            <label className="block text-xs font-medium text-stone-700 mb-1.5">
+              Service Status <span className="text-rose-500">*</span>
+            </label>
+            <div className="flex items-center gap-5 h-9">
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="radio"
+                  name="serviceStatusRadio"
+                  value="active"
+                  checked={isActive}
+                  onChange={() => setIsActive(true)}
+                  className="w-4 h-4 text-[#581c3c] border-stone-300 focus:ring-[#581c3c] accent-[#581c3c] cursor-pointer"
+                />
+                <span className="text-xs sm:text-sm font-medium text-stone-800">
+                  Active <span className="text-stone-400 font-normal">(Live in customer catalog)</span>
+                </span>
+              </label>
+
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="radio"
+                  name="serviceStatusRadio"
+                  value="inactive"
+                  checked={!isActive}
+                  onChange={() => setIsActive(false)}
+                  className="w-4 h-4 text-[#581c3c] border-stone-300 focus:ring-[#581c3c] accent-[#581c3c] cursor-pointer"
+                />
+                <span className="text-xs sm:text-sm font-medium text-stone-800">
+                  Inactive <span className="text-stone-400 font-normal">(Hidden from catalog)</span>
+                </span>
+              </label>
+            </div>
           </div>
 
           </div>

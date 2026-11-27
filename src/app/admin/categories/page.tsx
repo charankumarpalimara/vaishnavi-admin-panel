@@ -35,6 +35,7 @@ import {
   CreateCategoryPayload,
   UpdateCategoryPayload,
 } from "@/services/categories.service";
+import { uploadApiService } from "@/services/upload.service";
 import { compressImageFile } from "@/utils/imageCompressor";
 
 interface PaginationMeta {
@@ -77,6 +78,11 @@ export default function CategoriesManagementPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [categoryStats, setCategoryStats] = useState<{ total: number; active: number; inactive: number }>({
+    total: 0,
+    active: 0,
+    inactive: 0,
+  });
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -93,6 +99,7 @@ export default function CategoriesManagementPage() {
   // Search & Filter
   const [searchQuery, setSearchQuery] = useState("");
   const [badgeFilter, setBadgeFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -103,7 +110,9 @@ export default function CategoriesManagementPage() {
   const [formName, setFormName] = useState("");
   const [formBadge, setFormBadge] = useState("");
   const [formDescription, setFormDescription] = useState("");
+  const [formIsActive, setFormIsActive] = useState(true);
   const [formImage, setFormImage] = useState("");
+  const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
   const [imageFileName, setImageFileName] = useState("");
   const [formError, setFormError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -126,6 +135,16 @@ export default function CategoriesManagementPage() {
       if (response.success && Array.isArray(response.data)) {
         const mapped = response.data.map(mapBackendToServiceCategory);
         setCategoriesList(mapped);
+
+        if (response.meta?.stats) {
+          setCategoryStats(response.meta.stats as { total: number; active: number; inactive: number });
+        } else {
+          setCategoryStats({
+            total: mapped.length,
+            active: mapped.filter((c) => c.isActive !== false).length,
+            inactive: mapped.filter((c) => c.isActive === false).length,
+          });
+        }
 
         if (response.meta?.pagination) {
           setPaginationMeta(response.meta.pagination);
@@ -167,28 +186,22 @@ export default function CategoriesManagementPage() {
       return;
     }
 
+    // Local preview URL only - zero network/Cloudinary calls until admin clicks Save!
+    if (formImage.startsWith("blob:")) {
+      URL.revokeObjectURL(formImage);
+    }
+    const previewUrl = URL.createObjectURL(file);
+    setSelectedImageFile(file);
+    setFormImage(previewUrl);
     setImageFileName(file.name);
     setFormError("");
-
-    try {
-      const optimizedDataUrl = await compressImageFile(file, 1200, 1200, 0.85);
-      if (optimizedDataUrl) {
-        setFormImage(optimizedDataUrl);
-      }
-    } catch {
-      // Fallback to raw reader if compressor fails
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const result = event.target?.result as string;
-        if (result) {
-          setFormImage(result);
-        }
-      };
-      reader.readAsDataURL(file);
-    }
   };
 
   const handleRemoveImage = () => {
+    if (formImage.startsWith("blob:")) {
+      URL.revokeObjectURL(formImage);
+    }
+    setSelectedImageFile(null);
     setFormImage("");
     setImageFileName("");
     if (fileInputRef.current) {
@@ -234,20 +247,23 @@ export default function CategoriesManagementPage() {
         (badgeFilter === "with-badge" && Boolean(cat.badge)) ||
         (badgeFilter === "no-badge" && !cat.badge);
 
-      return matchesSearch && matchesBadge;
-    });
-  }, [categoriesWithStats, searchQuery, badgeFilter]);
+      const matchesStatus =
+        statusFilter === "all" ||
+        (statusFilter === "active" && cat.isActive !== false) ||
+        (statusFilter === "inactive" && cat.isActive === false);
 
-  // Overall KPI stats
-  const totalCategoriesCount = paginationMeta.total || categoriesList.length;
-  const totalServicesCount = services.length;
-  const badgedCount = categoriesList.filter((c) => Boolean(c.badge)).length;
-  const topCategory = useMemo(() => {
-    if (categoriesWithStats.length === 0) return null;
-    return [...categoriesWithStats].sort(
-      (a, b) => b.servicesCount - a.servicesCount
-    )[0];
-  }, [categoriesWithStats]);
+      return matchesSearch && matchesBadge && matchesStatus;
+    });
+  }, [categoriesWithStats, searchQuery, badgeFilter, statusFilter]);
+
+  // Overall KPI stats - Total, Active, Inactive
+  const totalCategoriesCount = categoryStats.total || paginationMeta.total || categoriesList.length;
+  const activeCategoriesCount = categoryStats.total
+    ? categoryStats.active
+    : categoriesList.filter((c) => c.isActive !== false).length;
+  const inactiveCategoriesCount = categoryStats.total
+    ? categoryStats.inactive
+    : categoriesList.filter((c) => c.isActive === false).length;
 
   // Modal Handlers
   const handleOpenCreateModal = () => {
@@ -256,7 +272,9 @@ export default function CategoriesManagementPage() {
     setFormName("");
     setFormBadge("");
     setFormDescription("");
+    setFormIsActive(true);
     setFormImage("");
+    setSelectedImageFile(null);
     setImageFileName("");
     setFormError("");
     if (fileInputRef.current) {
@@ -271,7 +289,9 @@ export default function CategoriesManagementPage() {
     setFormName(cat.name);
     setFormBadge(cat.badge || "");
     setFormDescription(cat.description || "");
+    setFormIsActive(cat.isActive !== false);
     setFormImage(cat.image || "");
+    setSelectedImageFile(null);
     setImageFileName(cat.image ? "Current category image" : "");
     setFormError("");
     if (fileInputRef.current) {
@@ -300,9 +320,12 @@ export default function CategoriesManagementPage() {
             formDescription.trim() ||
             "Specialized salon & bridal services by Vaishnavi in Hyderabad.",
           imageUrl:
-            formImage ||
-            "https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=600&q=80",
+            formImage && !formImage.startsWith("blob:")
+              ? formImage
+              : "https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=600&q=80",
           iconKey: "sparkles",
+          isActive: formIsActive,
+          imageFile: selectedImageFile || undefined,
         };
         await categoriesApiService.createCategory(payload);
       } else if (modalMode === "edit" && editingId) {
@@ -310,12 +333,15 @@ export default function CategoriesManagementPage() {
           name: formName.trim(),
           badge: formBadge.trim() || undefined,
           description: formDescription.trim(),
-          imageUrl: formImage || undefined,
+          imageUrl: formImage && !formImage.startsWith("blob:") ? formImage : undefined,
+          isActive: formIsActive,
+          imageFile: selectedImageFile || undefined,
         };
         await categoriesApiService.updateCategory(editingId, payload);
       }
 
       setIsModalOpen(false);
+      setSelectedImageFile(null);
       await loadCategories(currentPage, pageSize);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Error saving category";
@@ -343,7 +369,7 @@ export default function CategoriesManagementPage() {
     {
       key: "name",
       header: "Category",
-      sortable: true,
+      // sortable: true,
       sortValue: (cat) => cat.name,
       render: (cat) => {
         const IconComponent = getCategoryIconComponent(cat.iconName);
@@ -368,12 +394,12 @@ export default function CategoriesManagementPage() {
                 <span className="font-medium text-stone-900 text-xs sm:text-sm">
                   {cat.name}
                 </span>
-                {cat.badge && (
+                {/* {cat.badge && (
                   <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
                     <Sparkle className="w-2.5 h-2.5 text-amber-600 fill-amber-500" />
                     <span>{cat.badge}</span>
                   </span>
-                )}
+                )} */}
               </div>
               <p className="text-xs text-stone-500 truncate max-w-xs font-normal mt-0.5">
                 {cat.description}
@@ -386,7 +412,7 @@ export default function CategoriesManagementPage() {
     {
       key: "badge",
       header: "Badge",
-      sortable: true,
+      // sortable: true,
       sortValue: (cat) => cat.badge || "",
       render: (cat) =>
         cat.badge ? (
@@ -396,6 +422,22 @@ export default function CategoriesManagementPage() {
           </span>
         ) : (
           <span className="text-xs text-stone-400 font-normal">Standard</span>
+        ),
+    },
+    {
+      key: "isActive",
+      header: "Status",
+      render: (cat) =>
+        cat.isActive !== false ? (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+            Active
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-stone-100 text-stone-600 border border-stone-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-stone-400" />
+            Inactive
+          </span>
         ),
     },
     {
@@ -479,8 +521,9 @@ export default function CategoriesManagementPage() {
         </div>
       )}
 
-      {/* KPI Stats Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* KPI Stats Cards - Total, Active, Inactive Only */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {/* Total Categories */}
         <div className="bg-white p-5 rounded-md border border-stone-200/80 shadow-2xs">
           <div className="flex items-center justify-between text-stone-500 text-xs sm:text-sm font-normal">
             <span>Total Categories</span>
@@ -490,51 +533,40 @@ export default function CategoriesManagementPage() {
             {totalCategoriesCount}
           </div>
           <div className="text-xs sm:text-sm text-stone-500 mt-1 font-normal">
-            Live in MongoDB database
+            All service categories
           </div>
         </div>
 
+        {/* Active Categories */}
         <div className="bg-white p-5 rounded-md border border-stone-200/80 shadow-2xs">
           <div className="flex items-center justify-between text-stone-500 text-xs sm:text-sm font-normal">
-            <span>Catalog Offerings</span>
-            <Sparkles className="w-4 h-4 text-[#581c3c]" />
-          </div>
-          <div className="mt-2 text-2xl sm:text-3xl font-medium text-stone-900 font-serif">
-            {totalServicesCount}
-          </div>
-          <div className="text-xs sm:text-sm text-emerald-700 mt-1 font-normal">
-            Active beauty services
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-md border border-stone-200/80 shadow-2xs">
-          <div className="flex items-center justify-between text-stone-500 text-xs sm:text-sm font-normal">
-            <span>Spotlight & Badged</span>
-            <Award className="w-4 h-4 text-amber-600" />
-          </div>
-          <div className="mt-2 text-2xl sm:text-3xl font-medium text-amber-700 font-serif">
-            {badgedCount}
-          </div>
-          <div className="text-xs sm:text-sm text-stone-500 mt-1 font-normal">
-            Highlighted for clients
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-md border border-stone-200/80 shadow-2xs">
-          <div className="flex items-center justify-between text-stone-500 text-xs sm:text-sm font-normal">
-            <span>Top Category</span>
+            <span>Active Categories</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="mt-2 text-base sm:text-lg font-medium text-[#581c3c] font-serif truncate">
-            {topCategory ? topCategory.name : "—"}
+          <div className="mt-2 text-2xl sm:text-3xl font-medium text-emerald-700 font-serif">
+            {activeCategoriesCount}
           </div>
-          <div className="text-xs sm:text-sm text-stone-500 mt-1 font-normal">
-            {topCategory ? `${topCategory.servicesCount} active services` : "No data"}
+          {/* <div className="text-xs sm:text-sm text-emerald-700 mt-1 font-normal">
+            Live in client catalog
+          </div> */}
+        </div>
+
+        {/* Inactive Categories */}
+        <div className="bg-white p-5 rounded-md border border-stone-200/80 shadow-2xs">
+          <div className="flex items-center justify-between text-stone-500 text-xs sm:text-sm font-normal">
+            <span>Inactive Categories</span>
+            <AlertCircle className="w-4 h-4 text-stone-400" />
           </div>
+          <div className="mt-2 text-2xl sm:text-3xl font-medium text-stone-600 font-serif">
+            {inactiveCategoriesCount}
+          </div>
+          {/* <div className="text-xs sm:text-sm text-stone-500 mt-1 font-normal">
+            Hidden from catalog
+          </div> */}
         </div>
       </div>
 
-      {/* Search & Badge Filter Toolbar */}
+      {/* Search & Status Filter Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         {/* Search */}
         <div className="relative flex-1 max-w-md">
@@ -550,18 +582,16 @@ export default function CategoriesManagementPage() {
           />
         </div>
 
-        {/* Badge Filter */}
-        <div className="flex items-center gap-2 flex-wrap">
+        {/* Status Filter */}
+        <div className="flex items-center gap-2">
           <select
-            value={badgeFilter}
-            onChange={(e) => {
-              setBadgeFilter(e.target.value);
-            }}
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
             className="text-xs sm:text-sm py-2 px-3 bg-white border border-stone-200 rounded-md text-stone-700 focus:outline-none focus:border-[#581c3c] cursor-pointer"
           >
-            <option value="all">All Categories</option>
-            <option value="with-badge">Featured Badges Only</option>
-            <option value="no-badge">Standard Categories</option>
+            <option value="all">All Status</option>
+            <option value="active">Active Only</option>
+            <option value="inactive">Inactive Only</option>
           </select>
         </div>
       </div>
@@ -745,6 +775,42 @@ export default function CategoriesManagementPage() {
                     onChange={(e) => setFormDescription(e.target.value)}
                     className="w-full px-3 py-2 text-xs sm:text-sm bg-stone-50 border border-stone-200 rounded-md focus:outline-none focus:border-[#581c3c]"
                   />
+                </div>
+
+                {/* Status Radio Buttons */}
+                <div className="pt-2 border-t border-stone-100">
+                  <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                    Status <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="flex items-center gap-5 h-9">
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="radio"
+                        name="categoryStatusRadio"
+                        value="active"
+                        checked={formIsActive}
+                        onChange={() => setFormIsActive(true)}
+                        className="w-4 h-4 text-[#581c3c] border-stone-300 focus:ring-[#581c3c] accent-[#581c3c] cursor-pointer"
+                      />
+                      <span className="text-xs sm:text-sm font-medium text-stone-800">
+                        Active
+                      </span>
+                    </label>
+
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="radio"
+                        name="categoryStatusRadio"
+                        value="inactive"
+                        checked={!formIsActive}
+                        onChange={() => setFormIsActive(false)}
+                        className="w-4 h-4 text-[#581c3c] border-stone-300 focus:ring-[#581c3c] accent-[#581c3c] cursor-pointer"
+                      />
+                      <span className="text-xs sm:text-sm font-medium text-stone-800">
+                        Inactive
+                      </span>
+                    </label>
+                  </div>
                 </div>
               </div>
 

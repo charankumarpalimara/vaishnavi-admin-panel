@@ -16,8 +16,10 @@ export interface CreateCategoryPayload {
   name: string;
   badge?: string;
   description?: string;
-  imageUrl: string;
+  imageUrl?: string;
   iconKey?: string;
+  isActive?: boolean;
+  imageFile?: File | Blob;
 }
 
 export interface UpdateCategoryPayload {
@@ -25,6 +27,8 @@ export interface UpdateCategoryPayload {
   badge?: string;
   description?: string;
   imageUrl?: string;
+  isActive?: boolean;
+  imageFile?: File | Blob;
 }
 
 export interface CategoryPaginationQuery {
@@ -42,6 +46,7 @@ export function mapBackendToServiceCategory(item: BackendCategoryDto): ServiceCa
     description: item.description || "",
     iconName: item.iconKey || "Sparkles",
     image: item.imageUrl,
+    isActive: item.isActive !== false,
   };
 }
 
@@ -62,11 +67,32 @@ export const categoriesApiService = {
 
   // Admin: Create new category
   async createCategory(payload: CreateCategoryPayload): Promise<ApiClientResponse<BackendCategoryDto>> {
+    if (payload.imageFile) {
+      const formData = new FormData();
+      formData.append("name", payload.name);
+      if (payload.badge) formData.append("badge", payload.badge);
+      if (payload.description) formData.append("description", payload.description);
+      if (payload.iconKey) formData.append("iconKey", payload.iconKey);
+      if (payload.imageUrl) formData.append("imageUrl", payload.imageUrl);
+      if (payload.isActive !== undefined) formData.append("isActive", String(payload.isActive));
+      formData.append("image", payload.imageFile);
+      return apiClient.upload<BackendCategoryDto>("/api/categories/admin", formData);
+    }
     return apiClient.post<BackendCategoryDto>("/api/categories/admin", payload);
   },
 
   // Admin: Update existing category
   async updateCategory(id: string, payload: UpdateCategoryPayload): Promise<ApiClientResponse<BackendCategoryDto>> {
+    if (payload.imageFile) {
+      const formData = new FormData();
+      if (payload.name) formData.append("name", payload.name);
+      if (payload.badge !== undefined) formData.append("badge", payload.badge);
+      if (payload.description !== undefined) formData.append("description", payload.description);
+      if (payload.imageUrl) formData.append("imageUrl", payload.imageUrl);
+      if (payload.isActive !== undefined) formData.append("isActive", String(payload.isActive));
+      formData.append("image", payload.imageFile);
+      return apiClient.upload<BackendCategoryDto>(`/api/categories/admin/${id}`, formData, "PATCH");
+    }
     return apiClient.patch<BackendCategoryDto>(`/api/categories/admin/${id}`, payload);
   },
 

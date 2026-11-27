@@ -1,5 +1,8 @@
 const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "https://vaishavi-beauty-services-backend.vercel.app";
+  process.env.NEXT_PUBLIC_API_URL ||
+  (typeof window !== "undefined" && window.location.hostname === "localhost"
+    ? "http://localhost:5001"
+    : "https://vaishavi-beauty-services-backend.vercel.app");
 
 function getAuthToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -107,6 +110,30 @@ export const apiClient = {
     const json = await res.json();
     if (!res.ok) {
       throw new Error(json.message || `Request failed with status ${res.status}`);
+    }
+    return json;
+  },
+
+  async upload<T>(
+    endpoint: string,
+    formData: FormData,
+    method: "POST" | "PATCH" | "PUT" = "POST"
+  ): Promise<ApiClientResponse<T>> {
+    const token = getAuthToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+
+    const res = await fetch(`${API_BASE_URL}${endpoint}`, {
+      method,
+      headers,
+      body: formData,
+    });
+
+    const json = await res.json();
+    if (!res.ok) {
+      throw new Error(json.message || `Upload failed with status ${res.status}`);
     }
     return json;
   },

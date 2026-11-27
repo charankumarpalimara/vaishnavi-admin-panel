@@ -13,6 +13,7 @@ export interface ServiceItem {
   image: string;
   isPopular?: boolean;
   tag?: string;
+  isActive?: boolean;
 }
 
 export interface ServiceCategory {
@@ -22,6 +23,7 @@ export interface ServiceCategory {
   image?: string;
   badge?: string;
   description: string;
+  isActive?: boolean;
 }
 
 export interface CartItem {
@@ -41,4 +43,34 @@ export interface BookingDetails {
   serviceType: "home" | "studio";
   specialNotes?: string;
 }
+
+export type BannerPlatform = "web" | "mobile";
+
+export type BannerScreen =
+  | "web_hero"
+  | "mobile_home"
+  | "mobile_auth";
+
+export type BannerPlacement = BannerScreen | "hero" | "category" | "offer" | "mobile";
+
+export interface BannerItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  discountText?: string;
+  imageUrl: string;
+  linkUrl?: string;
+  buttonText?: string;
+  platform: BannerPlatform;
+  screen: BannerScreen;
+  placement?: string;
+  displayOrder: number;
+  isActive: boolean;
+  startDate?: string;
+  endDate?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 
