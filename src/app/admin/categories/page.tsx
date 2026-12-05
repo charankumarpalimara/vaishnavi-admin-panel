@@ -126,7 +126,7 @@ export default function CategoriesManagementPage() {
     setFetchError(null);
 
     try {
-      const response = await categoriesApiService.getCategories({
+      const response = await categoriesApiService.getAdminCategories({
         page,
         limit,
         all: true,

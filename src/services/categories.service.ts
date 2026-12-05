@@ -51,7 +51,7 @@ export function mapBackendToServiceCategory(item: BackendCategoryDto): ServiceCa
 }
 
 export const categoriesApiService = {
-  // Get paginated categories
+  // User/Public: Get active categories
   async getCategories(query: CategoryPaginationQuery = {}): Promise<ApiClientResponse<BackendCategoryDto[]>> {
     return apiClient.get<BackendCategoryDto[]>("/api/categories", {
       page: query.page,
@@ -60,9 +60,18 @@ export const categoriesApiService = {
     });
   },
 
-  // Get single category by ID
+  // User/Public: Get single category by ID
   async getCategoryById(id: string): Promise<ApiClientResponse<BackendCategoryDto>> {
     return apiClient.get<BackendCategoryDto>(`/api/categories/${id}`);
+  },
+
+  // Admin: Get all categories (including inactive)
+  async getAdminCategories(query: CategoryPaginationQuery = {}): Promise<ApiClientResponse<BackendCategoryDto[]>> {
+    return apiClient.get<BackendCategoryDto[]>("/api/admin/categories", {
+      page: query.page,
+      limit: query.limit,
+      all: query.all !== undefined ? query.all : true,
+    });
   },
 
   // Admin: Create new category
@@ -76,9 +85,9 @@ export const categoriesApiService = {
       if (payload.imageUrl) formData.append("imageUrl", payload.imageUrl);
       if (payload.isActive !== undefined) formData.append("isActive", String(payload.isActive));
       formData.append("image", payload.imageFile);
-      return apiClient.upload<BackendCategoryDto>("/api/categories/admin", formData);
+      return apiClient.upload<BackendCategoryDto>("/api/admin/categories", formData);
     }
-    return apiClient.post<BackendCategoryDto>("/api/categories/admin", payload);
+    return apiClient.post<BackendCategoryDto>("/api/admin/categories", payload);
   },
 
   // Admin: Update existing category
@@ -91,13 +100,13 @@ export const categoriesApiService = {
       if (payload.imageUrl) formData.append("imageUrl", payload.imageUrl);
       if (payload.isActive !== undefined) formData.append("isActive", String(payload.isActive));
       formData.append("image", payload.imageFile);
-      return apiClient.upload<BackendCategoryDto>(`/api/categories/admin/${id}`, formData, "PATCH");
+      return apiClient.upload<BackendCategoryDto>(`/api/admin/categories/${id}`, formData, "PATCH");
     }
-    return apiClient.patch<BackendCategoryDto>(`/api/categories/admin/${id}`, payload);
+    return apiClient.patch<BackendCategoryDto>(`/api/admin/categories/${id}`, payload);
   },
 
   // Admin: Delete category
   async deleteCategory(id: string): Promise<ApiClientResponse<{ deleted: boolean; id: string }>> {
-    return apiClient.delete<{ deleted: boolean; id: string }>(`/api/categories/admin/${id}`);
+    return apiClient.delete<{ deleted: boolean; id: string }>(`/api/admin/categories/${id}`);
   },
 };

@@ -84,9 +84,9 @@ export const scheduleApiService = {
 
   // 🔒 Admin: Update general settings, time period toggles, radius & weekly schedule
   async updateAdminSettings(
-    payload: Partial<SlotAvailabilitySettings>
-  ): Promise<ApiClientResponse<SlotAvailabilitySettings>> {
-    return apiClient.patch<SlotAvailabilitySettings>("/api/slots/admin", payload);
+    payload: Partial<SlotAvailabilitySettings> & { fromDate?: string; toDate?: string }
+  ): Promise<ApiClientResponse<SlotAvailabilitySettings & { generatedDateDocuments?: number }>> {
+    return apiClient.patch<SlotAvailabilitySettings & { generatedDateDocuments?: number }>("/api/slots/admin", payload);
   },
 
   // 🔒 Admin: Quick toggle block/unblock on a specific calendar date

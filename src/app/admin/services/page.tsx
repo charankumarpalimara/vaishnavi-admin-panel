@@ -63,7 +63,7 @@ export default function ServicesManagementPage() {
   useEffect(() => {
     async function loadCategories() {
       try {
-        const res = await categoriesApiService.getCategories({ all: true });
+        const res = await categoriesApiService.getAdminCategories({ all: true });
         if (res.success && Array.isArray(res.data)) {
           setCategoriesList(res.data.map(mapBackendToServiceCategory));
         }

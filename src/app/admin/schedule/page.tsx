@@ -194,12 +194,26 @@ export default function ScheduleManagementPage() {
     }
   };
 
-  // Save Weekly Schedule
-  const handleSaveWeeklySchedule = async (updated: DayScheduleConfig[]) => {
+  // Save Weekly Schedule (and generate per-date documents for the selected date range)
+  const handleSaveWeeklySchedule = async (
+    updated: DayScheduleConfig[],
+    dateRange?: { fromDate: string; toDate: string }
+  ) => {
     setWeeklySchedule(updated);
     try {
-      await scheduleApiService.updateAdminSettings({ weeklySchedule: updated });
-      showToast("Monday to Sunday weekly slots updated in database!");
+      const res = await scheduleApiService.updateAdminSettings({
+        weeklySchedule: updated,
+        fromDate: dateRange?.fromDate,
+        toDate: dateRange?.toDate,
+      });
+      const count = res.data?.generatedDateDocuments;
+      if (dateRange && count) {
+        showToast(
+          `Saved ${count} date-wise slot documents (${dateRange.fromDate} to ${dateRange.toDate})!`
+        );
+      } else {
+        showToast("Monday to Sunday weekly slots updated in database!");
+      }
       await loadDateAvailability(selectedDate);
     } catch (err: unknown) {
       console.error("Error updating weekly schedule:", err);

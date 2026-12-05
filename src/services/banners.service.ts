@@ -390,7 +390,7 @@ export const bannersApiService = {
         if (payload.displayOrder !== undefined) formData.append("displayOrder", String(payload.displayOrder));
         if (payload.isActive !== undefined) formData.append("isActive", String(payload.isActive));
 
-        const res = await apiClient.upload<BannerItem>(`/api/admin/banners/${id}`, formData);
+        const res = await apiClient.upload<BannerItem>(`/api/admin/banners/${id}`, formData, "PATCH");
         if (res.success && res.data) {
           const stored = getStoredBanners().map((b) => (b.id === id ? res.data : b));
           saveStoredBanners(stored);

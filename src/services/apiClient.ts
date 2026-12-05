@@ -4,6 +4,10 @@ const API_BASE_URL =
     ? "http://localhost:5001"
     : "https://vaishavi-beauty-services-backend.vercel.app");
 
+
+
+// const API_BASE_URL = "https://vaishavi-beauty-services-backend.vercel.app"
+
 function getAuthToken(): string | null {
   if (typeof window === "undefined") return null;
   return (

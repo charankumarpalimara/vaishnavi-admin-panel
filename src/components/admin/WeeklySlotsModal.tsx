@@ -156,8 +156,28 @@ interface WeeklySlotsModalProps {
   isOpen: boolean;
   onClose: () => void;
   weeklySchedule: DayScheduleConfig[];
-  onSave: (updatedSchedule: DayScheduleConfig[]) => void;
+  onSave: (
+    updatedSchedule: DayScheduleConfig[],
+    dateRange?: { fromDate: string; toDate: string }
+  ) => void;
 }
+
+const getTodayIso = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+};
+
+const getEndOfMonthIso = (): string => {
+  const now = new Date();
+  const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  const y = lastDay.getFullYear();
+  const m = String(lastDay.getMonth() + 1).padStart(2, "0");
+  const d = String(lastDay.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+};
 
 export const formatTime12h = (time24: string): string => {
   if (!time24) return "";
@@ -178,6 +198,9 @@ export const WeeklySlotsModal: React.FC<WeeklySlotsModalProps> = ({
 }) => {
   const [schedule, setSchedule] = useState<DayScheduleConfig[]>(weeklySchedule);
   const [selectedDayIndex, setSelectedDayIndex] = useState(0);
+  const [fromDate, setFromDate] = useState(getTodayIso);
+  const [toDate, setToDate] = useState(getEndOfMonthIso);
+  const [dateRangeError, setDateRangeError] = useState("");
   const [newSlotStartTime, setNewSlotStartTime] = useState("");
   const [newSlotEndTime, setNewSlotEndTime] = useState("");
   const [newSlotTag, setNewSlotTag] = useState("");
@@ -299,8 +322,34 @@ export const WeeklySlotsModal: React.FC<WeeklySlotsModalProps> = ({
     setTimeout(() => setNotice(null), 3000);
   };
 
+  const handleApplyNext30Days = () => {
+    const start = new Date();
+    const end = new Date();
+    end.setDate(start.getDate() + 29);
+    const fmt = (dt: Date) =>
+      `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+    setFromDate(fmt(start));
+    setToDate(fmt(end));
+    setDateRangeError("");
+  };
+
+  const handleApplyThisMonth = () => {
+    setFromDate(getTodayIso());
+    setToDate(getEndOfMonthIso());
+    setDateRangeError("");
+  };
+
   const handleSave = () => {
-    onSave(schedule);
+    setDateRangeError("");
+    if (!fromDate || !toDate) {
+      setDateRangeError("Please select both From Date and To Date.");
+      return;
+    }
+    if (fromDate > toDate) {
+      setDateRangeError("From Date cannot be after To Date.");
+      return;
+    }
+    onSave(schedule, { fromDate, toDate });
     onClose();
   };
 
@@ -344,6 +393,73 @@ export const WeeklySlotsModal: React.FC<WeeklySlotsModalProps> = ({
               </button>
             </div>
           )}
+
+          {/* Date Range Selection (Per-Date Document Storage) */}
+          <div className="bg-white p-3.5 sm:p-4 rounded-md border border-stone-200 shadow-2xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-xs font-semibold text-stone-800 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-[#581c3c]" />
+                  Schedule Date Range (From – To)
+                </span>
+                <p className="text-[11px] text-stone-500 mt-0.5">
+                  Each date in this range is saved as its own document in the database.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleApplyThisMonth}
+                  className="px-2.5 py-1 text-[11px] font-medium text-[#581c3c] bg-[#fdf2f8] border border-[#f5d0fe]/60 rounded hover:bg-[#fce7f3] cursor-pointer transition-colors"
+                >
+                  This Month
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplyNext30Days}
+                  className="px-2.5 py-1 text-[11px] font-medium text-stone-700 bg-stone-50 border border-stone-200 rounded hover:bg-stone-100 cursor-pointer transition-colors"
+                >
+                  Next 30 Days
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                  From Date
+                </label>
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => {
+                    setFromDate(e.target.value);
+                    setDateRangeError("");
+                  }}
+                  className="w-full px-3 py-1.5 text-xs border border-stone-200 rounded-md focus:outline-none focus:border-[#581c3c]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                  To Date
+                </label>
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => {
+                    setToDate(e.target.value);
+                    setDateRangeError("");
+                  }}
+                  className="w-full px-3 py-1.5 text-xs border border-stone-200 rounded-md focus:outline-none focus:border-[#581c3c]"
+                />
+              </div>
+            </div>
+            {dateRangeError && (
+              <div className="flex items-center gap-1.5 text-xs text-rose-600 font-medium">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{dateRangeError}</span>
+              </div>
+            )}
+          </div>
 
           {/* Quick Presets Toolbar */}
           <div className="bg-white p-3.5 sm:p-4 rounded-md border border-stone-200 shadow-2xs flex flex-wrap items-center justify-between gap-2.5">
