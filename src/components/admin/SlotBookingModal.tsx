@@ -13,6 +13,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { useAdmin, BookingRecord } from "@/app/admin/AdminContext";
+import { adminBookingsService } from "@/services";
 import { DayScheduleConfig, DayOfWeek } from "./WeeklySlotsModal";
 
 interface SlotBookingModalProps {
@@ -42,7 +43,8 @@ export const SlotBookingModal: React.FC<SlotBookingModalProps> = ({
   weeklySchedule,
   onBookingSuccess,
 }) => {
-  const { services, addBooking } = useAdmin();
+  const { services } = useAdmin();
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const getTodayIso = () => {
     const d = new Date();
@@ -109,7 +111,7 @@ export const SlotBookingModal: React.FC<SlotBookingModalProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError("");
 
@@ -133,33 +135,44 @@ export const SlotBookingModal: React.FC<SlotBookingModalProps> = ({
       price: 999,
     };
 
-    const newBooking = addBooking({
-      clientName: clientName.trim(),
-      phone: phone.trim(),
-      serviceType: serviceType,
-      address: address.trim(),
-      date: date,
-      timeSlot: selectedSlot,
-      services: [
-        {
-          title: chosenService.title,
-          price: chosenService.price,
-          quantity: 1,
-        },
-      ],
-      totalAmount: chosenService.price,
-      notes: notes.trim() || undefined,
-    });
+    setIsSubmitting(true);
+    try {
+      const res = await adminBookingsService.createBooking({
+        clientName: clientName.trim(),
+        phone: phone.trim(),
+        serviceType: serviceType,
+        address: address.trim(),
+        date: date,
+        timeSlot: selectedSlot,
+        services: [
+          {
+            title: chosenService.title,
+            price: chosenService.price,
+            quantity: 1,
+          },
+        ],
+        totalAmount: chosenService.price,
+        status: "Confirmed",
+        notes: notes.trim() || undefined,
+      });
 
-    setIsSuccess(true);
-    if (onBookingSuccess) {
-      onBookingSuccess(newBooking);
+      const createdBooking = res.data as BookingRecord;
+      setIsSuccess(true);
+      if (onBookingSuccess && createdBooking) {
+        onBookingSuccess(createdBooking);
+      }
+
+      setTimeout(() => {
+        setIsSuccess(false);
+        onClose();
+      }, 1200);
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : "Failed to create appointment."
+      );
+    } finally {
+      setIsSubmitting(false);
     }
-
-    setTimeout(() => {
-      setIsSuccess(false);
-      onClose();
-    }, 1200);
   };
 
   return (
@@ -420,6 +433,7 @@ export const SlotBookingModal: React.FC<SlotBookingModalProps> = ({
           </button>
           <button
             type="submit"
+            disabled={isSubmitting}
             form="slot-booking-form"
             className="px-4 py-2 rounded-md bg-[#581c3c] hover:bg-[#481430] text-white text-xs sm:text-sm font-medium cursor-pointer shadow-2xs transition-colors"
           >

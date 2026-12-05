@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Calendar,
   Clock,
@@ -16,27 +17,70 @@ import {
   Printer,
   Plus,
   CreditCard,
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Trash2,
 } from "lucide-react";
-import { useAdmin, BookingRecord } from "../AdminContext";
 import { DataTable, ColumnDef } from "@/components/ui";
 import {
   SlotBookingModal,
   DEFAULT_WEEKLY_SCHEDULE,
   DayScheduleConfig,
 } from "@/components/admin";
+import {
+  adminBookingsService,
+  AdminBookingDto,
+  AdminBookingStats,
+  ApiPaginationMeta,
+} from "@/services";
 
 export default function BookingsManagementPage() {
-  const { bookings, updateBookingStatus } = useAdmin();
+  const router = useRouter();
+  const [bookings, setBookings] = useState<AdminBookingDto[]>([]);
+  const [stats, setStats] = useState<AdminBookingStats>({
+    totalBookings: 0,
+    pendingCount: 0,
+    confirmedCount: 0,
+    completedCount: 0,
+    cancelledCount: 0,
+  });
+  const [pagination, setPagination] = useState<ApiPaginationMeta>({
+    page: 1,
+    limit: 10,
+    total: 0,
+    totalPages: 1,
+    hasNextPage: false,
+    hasPrevPage: false,
+  });
+
   const [statusFilter, setStatusFilter] = useState("all");
   const [serviceTypeFilter, setServiceTypeFilter] = useState("all");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+
+  const [isLoading, setIsLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(
+    null
+  );
+
   const [selectedBookingForDetails, setSelectedBookingForDetails] =
-    useState<BookingRecord | null>(null);
+    useState<AdminBookingDto | null>(null);
 
   // New appointment modal
   const [isNewBookingModalOpen, setIsNewBookingModalOpen] = useState(false);
   const [weeklySchedule, setWeeklySchedule] =
     useState<DayScheduleConfig[]>(DEFAULT_WEEKLY_SCHEDULE);
+
+  const showToast = (type: "success" | "error", text: string) => {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 3500);
+  };
 
   useEffect(() => {
     try {
@@ -49,34 +93,98 @@ export default function BookingsManagementPage() {
     }
   }, []);
 
-  // Pagination state
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  // Debounce search input
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+      setCurrentPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
 
-  const filteredBookings = useMemo(() => {
-    return bookings.filter((b) => {
-      const matchesStatus =
-        statusFilter === "all" || b.status.toLowerCase() === statusFilter.toLowerCase();
-      const matchesType =
-        serviceTypeFilter === "all" || b.serviceType === serviceTypeFilter;
-      const matchesSearch =
-        searchQuery === "" ||
-        b.clientName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        b.phone.includes(searchQuery) ||
-        b.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        b.address.toLowerCase().includes(searchQuery.toLowerCase());
-      return matchesStatus && matchesType && matchesSearch;
-    });
-  }, [bookings, statusFilter, serviceTypeFilter, searchQuery]);
+  const fetchBookings = useCallback(async () => {
+    setIsLoading(true);
+    setFetchError(null);
+    try {
+      const res = await adminBookingsService.getBookings({
+        page: currentPage,
+        limit: pageSize,
+        search: debouncedSearch,
+        status: statusFilter,
+        type: serviceTypeFilter,
+      });
+
+      setBookings(res.data || []);
+      if (res.meta?.pagination) {
+        setPagination(res.meta.pagination);
+      }
+      if (res.meta?.stats) {
+        setStats(res.meta.stats);
+      }
+    } catch (err) {
+      setFetchError(
+        err instanceof Error ? err.message : "Failed to load bookings from server."
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, [currentPage, pageSize, debouncedSearch, statusFilter, serviceTypeFilter]);
+
+  useEffect(() => {
+    fetchBookings();
+  }, [fetchBookings]);
+
+  const handleStatusUpdate = async (
+    id: string,
+    newStatus: "Pending" | "Confirmed" | "Completed" | "Cancelled"
+  ) => {
+    setUpdatingId(id);
+    try {
+      await adminBookingsService.updateBookingStatus(id, newStatus);
+      showToast("success", `Booking updated to ${newStatus}.`);
+      if (selectedBookingForDetails?.id === id) {
+        setSelectedBookingForDetails((prev) =>
+          prev ? { ...prev, status: newStatus } : null
+        );
+      }
+      await fetchBookings();
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "Failed to update booking status."
+      );
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleDeleteBooking = async (id: string) => {
+    setUpdatingId(id);
+    try {
+      await adminBookingsService.deleteBooking(id);
+      showToast("success", "Booking deleted successfully.");
+      if (selectedBookingForDetails?.id === id) {
+        setSelectedBookingForDetails(null);
+      }
+      await fetchBookings();
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "Failed to delete booking."
+      );
+    } finally {
+      setUpdatingId(null);
+    }
+  };
 
   // Columns for Table view
-  const tableColumns: ColumnDef<BookingRecord>[] = [
+  const tableColumns: ColumnDef<AdminBookingDto>[] = [
     {
       key: "id",
       header: "Booking ID",
       sortable: true,
       render: (b) => (
-        <span className="text-xs font-medium text-[#581c3c] bg-rose-50 px-2.5 py-1 rounded-md">
+        <span className="text-xs font-medium text-[#581c3c]  px-2.5 py-1 rounded-md">
           {b.id}
         </span>
       ),
@@ -141,7 +249,9 @@ export default function BookingsManagementPage() {
       render: (b) => (
         <div className="text-xs sm:text-sm max-w-xs">
           <span className="text-stone-800 block line-clamp-2">
-            {b.services.map((s) => `${s.title}${s.quantity > 1 ? ` (×${s.quantity})` : ""}`).join(", ")}
+            {b.services
+              .map((s) => `${s.title}${s.quantity > 1 ? ` (×${s.quantity})` : ""}`)
+              .join(", ") || "—"}
           </span>
         </div>
       ),
@@ -163,15 +273,14 @@ export default function BookingsManagementPage() {
       sortable: true,
       render: (b) => (
         <span
-          className={`text-xs px-2.5 py-1 rounded-md font-medium inline-block ${
-            b.status === "Confirmed"
-              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-              : b.status === "Pending"
+          className={`text-xs px-2.5 py-1 rounded-md font-medium inline-block ${b.status === "Confirmed"
+            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+            : b.status === "Pending"
               ? "bg-amber-50 text-amber-700 border border-amber-200"
               : b.status === "Completed"
-              ? "bg-blue-50 text-blue-700 border border-blue-200"
-              : "bg-stone-100 text-stone-500"
-          }`}
+                ? "bg-blue-50 text-blue-700 border border-blue-200"
+                : "bg-stone-100 text-stone-500"
+            }`}
         >
           {b.status}
         </span>
@@ -188,7 +297,9 @@ export default function BookingsManagementPage() {
         >
           <button
             type="button"
-            onClick={() => setSelectedBookingForDetails(b)}
+            onClick={() =>
+              router.push(`/admin/bookings/details?id=${encodeURIComponent(b.id)}`)
+            }
             className="p-1.5 rounded-md hover:bg-stone-100 text-stone-500 hover:text-stone-800 transition-colors cursor-pointer"
             title="View Details"
           >
@@ -196,7 +307,7 @@ export default function BookingsManagementPage() {
           </button>
 
           <a
-            href={`https://wa.me/91${b.phone}?text=${encodeURIComponent(
+            href={`https://wa.me/91${b.phone.replace(/\D/g, "").slice(-10)}?text=${encodeURIComponent(
               `Hello ${b.clientName}, Anusha from Vaishnavi Beauty regarding appointment ${b.id}.`
             )}`}
             target="_blank"
@@ -209,8 +320,10 @@ export default function BookingsManagementPage() {
 
           {b.status === "Pending" && (
             <button
-              onClick={() => updateBookingStatus(b.id, "Confirmed")}
-              className="px-2.5 py-1 rounded-md bg-[#581c3c] hover:bg-[#481430] text-white text-xs font-medium cursor-pointer"
+              type="button"
+              disabled={updatingId === b.id}
+              onClick={() => handleStatusUpdate(b.id, "Confirmed")}
+              className="px-2.5 py-1 rounded-md bg-[#581c3c] hover:bg-[#481430] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               Confirm
             </button>
@@ -218,8 +331,10 @@ export default function BookingsManagementPage() {
 
           {b.status === "Confirmed" && (
             <button
-              onClick={() => updateBookingStatus(b.id, "Completed")}
-              className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium cursor-pointer"
+              type="button"
+              disabled={updatingId === b.id}
+              onClick={() => handleStatusUpdate(b.id, "Completed")}
+              className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               Done
             </button>
@@ -231,8 +346,26 @@ export default function BookingsManagementPage() {
 
   return (
     <div className="space-y-6">
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          className={`fixed top-5 right-5 z-50 px-4 py-3 rounded-md shadow-lg border text-xs sm:text-sm font-medium flex items-center gap-2 ${toast.type === "success"
+            ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+            : "bg-rose-50 border-rose-200 text-rose-800"
+            }`}
+        >
+          <span>{toast.text}</span>
+          <button
+            onClick={() => setToast(null)}
+            className="opacity-60 hover:opacity-100 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Title */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-medium font-serif text-stone-900">
             Bookings & Schedule Management
@@ -245,12 +378,82 @@ export default function BookingsManagementPage() {
         <div className="flex items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
+            onClick={fetchBookings}
+            disabled={isLoading}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer disabled:opacity-50"
+            title="Refresh bookings from server"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
+            <span>Refresh</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setIsNewBookingModalOpen(true)}
-            className="px-3.5 py-2 bg-[#581c3c] hover:bg-[#481430] text-white text-xs sm:text-sm font-medium rounded-md shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#581c3c] hover:bg-[#481430] text-white text-xs sm:text-sm font-medium rounded-md shadow-2xs transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>New Appointment</span>
           </button>
+        </div>
+      </div>
+
+      {/* Network Error Banner */}
+      {fetchError && (
+        <div className="p-3 bg-rose-50 border border-rose-200 rounded-md text-rose-800 text-xs flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{fetchError}</span>
+          </div>
+          <button
+            onClick={fetchBookings}
+            className="underline font-medium hover:text-rose-950 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* KPI Stats Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white p-5 rounded-md border border-stone-200/80 shadow-2xs">
+          <div className="flex items-center justify-between text-stone-500 text-xs sm:text-sm font-normal">
+            <span>Total Bookings</span>
+            <Calendar className="w-4 h-4 text-[#581c3c]" />
+          </div>
+          <div className="mt-2 text-2xl sm:text-3xl font-medium text-stone-900 font-serif">
+            {stats.totalBookings}
+          </div>
+        </div>
+
+        <div className="bg-white p-5 rounded-md border border-stone-200/80 shadow-2xs">
+          <div className="flex items-center justify-between text-stone-500 text-xs sm:text-sm font-normal">
+            <span>Pending</span>
+            <Clock className="w-4 h-4 text-amber-600" />
+          </div>
+          <div className="mt-2 text-2xl sm:text-3xl font-medium text-amber-700 font-serif">
+            {stats.pendingCount}
+          </div>
+        </div>
+
+        <div className="bg-white p-5 rounded-md border border-stone-200/80 shadow-2xs">
+          <div className="flex items-center justify-between text-stone-500 text-xs sm:text-sm font-normal">
+            <span>Confirmed</span>
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+          </div>
+          <div className="mt-2 text-2xl sm:text-3xl font-medium text-emerald-700 font-serif">
+            {stats.confirmedCount}
+          </div>
+        </div>
+
+        <div className="bg-white p-5 rounded-md border border-stone-200/80 shadow-2xs">
+          <div className="flex items-center justify-between text-stone-500 text-xs sm:text-sm font-normal">
+            <span>Completed</span>
+            <CheckCircle2 className="w-4 h-4 text-blue-600" />
+          </div>
+          <div className="mt-2 text-2xl sm:text-3xl font-medium text-blue-700 font-serif">
+            {stats.completedCount}
+          </div>
         </div>
       </div>
 
@@ -260,11 +463,8 @@ export default function BookingsManagementPage() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
           <input
             type="text"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setCurrentPage(1);
-            }}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search by client name, mobile, address, or booking ID..."
             className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-white border border-stone-200 rounded-md focus:outline-none focus:border-[#581c3c] font-normal transition-colors"
           />
@@ -301,23 +501,39 @@ export default function BookingsManagementPage() {
         </div>
       </div>
 
-      {/* Bookings Table with Reusable Pagination */}
-      <DataTable
-        data={filteredBookings}
-        columns={tableColumns}
-        keyExtractor={(item) => item.id}
-        onRowClick={(item) => setSelectedBookingForDetails(item)}
-        emptyTitle="No appointments match your filters"
-        emptyDescription="Try clearing your search or choosing a different status."
-        pagination={{
-          currentPage,
-          pageSize,
-          totalItems: filteredBookings.length,
-          onPageChange: setCurrentPage,
-          onPageSizeChange: setPageSize,
-          pageSizeOptions: [5, 10, 20, 50],
-        }}
-      />
+      {/* Bookings Table with Server-side Pagination */}
+      <div className="relative">
+        {isLoading && (
+          <div className="absolute inset-0 z-10 bg-white/70 backdrop-blur-[1px] flex items-center justify-center rounded-md">
+            <div className="flex items-center gap-2 text-sm text-[#581c3c] font-medium">
+              <Loader2 className="w-5 h-5 animate-spin" />
+              <span>Loading bookings from server...</span>
+            </div>
+          </div>
+        )}
+
+        <DataTable
+          data={bookings}
+          columns={tableColumns}
+          keyExtractor={(item) => item.id}
+          onRowClick={(item) =>
+            router.push(`/admin/bookings/details?id=${encodeURIComponent(item.id)}`)
+          }
+          emptyTitle="No appointments match your filters"
+          emptyDescription="Try clearing your search or choosing a different status."
+          pagination={{
+            currentPage: pagination.page,
+            pageSize: pagination.limit,
+            totalItems: pagination.total,
+            onPageChange: setCurrentPage,
+            onPageSizeChange: (newSize) => {
+              setPageSize(newSize);
+              setCurrentPage(1);
+            },
+            pageSizeOptions: [5, 10, 20, 50],
+          }}
+        />
+      </div>
 
       {/* Booking Details Modal */}
       {selectedBookingForDetails && (
@@ -347,25 +563,23 @@ export default function BookingsManagementPage() {
               {/* Badges / Meta row */}
               <div className="flex items-center gap-2 flex-wrap text-xs font-medium">
                 <span
-                  className={`px-2.5 py-1 rounded-md ${
-                    selectedBookingForDetails.status === "Confirmed"
-                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                      : selectedBookingForDetails.status === "Pending"
+                  className={`px-2.5 py-1 rounded-md ${selectedBookingForDetails.status === "Confirmed"
+                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                    : selectedBookingForDetails.status === "Pending"
                       ? "bg-amber-50 text-amber-700 border border-amber-200"
                       : selectedBookingForDetails.status === "Completed"
-                      ? "bg-blue-50 text-blue-700 border border-blue-200"
-                      : "bg-stone-100 text-stone-600"
-                  }`}
+                        ? "bg-blue-50 text-blue-700 border border-blue-200"
+                        : "bg-stone-100 text-stone-600"
+                    }`}
                 >
                   {selectedBookingForDetails.status}
                 </span>
 
                 <span
-                  className={`px-2.5 py-1 rounded-md inline-flex items-center gap-1 ${
-                    selectedBookingForDetails.serviceType === "home"
-                      ? "bg-purple-50 text-purple-700 border border-purple-200"
-                      : "bg-teal-50 text-teal-700 border border-teal-200"
-                  }`}
+                  className={`px-2.5 py-1 rounded-md inline-flex items-center gap-1 ${selectedBookingForDetails.serviceType === "home"
+                    ? "bg-purple-50 text-purple-700 border border-purple-200"
+                    : "bg-teal-50 text-teal-700 border border-teal-200"
+                    }`}
                 >
                   {selectedBookingForDetails.serviceType === "home" ? (
                     <>
@@ -402,7 +616,7 @@ export default function BookingsManagementPage() {
                       <span>{selectedBookingForDetails.phone}</span>
                     </a>
                     <a
-                      href={`https://wa.me/91${selectedBookingForDetails.phone}?text=${encodeURIComponent(
+                      href={`https://wa.me/91${selectedBookingForDetails.phone.replace(/\D/g, "").slice(-10)}?text=${encodeURIComponent(
                         `Hello ${selectedBookingForDetails.clientName}, Anusha from Vaishnavi Beauty regarding appointment ${selectedBookingForDetails.id}.`
                       )}`}
                       target="_blank"
@@ -511,14 +725,11 @@ export default function BookingsManagementPage() {
                 {selectedBookingForDetails.status === "Pending" && (
                   <button
                     type="button"
-                    onClick={() => {
-                      updateBookingStatus(selectedBookingForDetails.id, "Confirmed");
-                      setSelectedBookingForDetails({
-                        ...selectedBookingForDetails,
-                        status: "Confirmed",
-                      });
-                    }}
-                    className="px-3 py-2 rounded-md bg-[#581c3c] hover:bg-[#481430] text-white text-xs font-medium transition-colors cursor-pointer shadow-2xs"
+                    disabled={updatingId === selectedBookingForDetails.id}
+                    onClick={() =>
+                      handleStatusUpdate(selectedBookingForDetails.id, "Confirmed")
+                    }
+                    className="px-3 py-2 rounded-md bg-[#581c3c] hover:bg-[#481430] text-white text-xs font-medium transition-colors cursor-pointer shadow-2xs disabled:opacity-50"
                   >
                     Confirm Slot
                   </button>
@@ -527,14 +738,11 @@ export default function BookingsManagementPage() {
                 {selectedBookingForDetails.status === "Confirmed" && (
                   <button
                     type="button"
-                    onClick={() => {
-                      updateBookingStatus(selectedBookingForDetails.id, "Completed");
-                      setSelectedBookingForDetails({
-                        ...selectedBookingForDetails,
-                        status: "Completed",
-                      });
-                    }}
-                    className="px-3 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition-colors cursor-pointer shadow-2xs"
+                    disabled={updatingId === selectedBookingForDetails.id}
+                    onClick={() =>
+                      handleStatusUpdate(selectedBookingForDetails.id, "Completed")
+                    }
+                    className="px-3 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition-colors cursor-pointer shadow-2xs disabled:opacity-50"
                   >
                     Mark as Completed
                   </button>
@@ -543,23 +751,31 @@ export default function BookingsManagementPage() {
                 {selectedBookingForDetails.status !== "Cancelled" && (
                   <button
                     type="button"
-                    onClick={() => {
-                      updateBookingStatus(selectedBookingForDetails.id, "Cancelled");
-                      setSelectedBookingForDetails({
-                        ...selectedBookingForDetails,
-                        status: "Cancelled",
-                      });
-                    }}
-                    className="px-3 py-2 rounded-md border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-normal transition-colors cursor-pointer"
+                    disabled={updatingId === selectedBookingForDetails.id}
+                    onClick={() =>
+                      handleStatusUpdate(selectedBookingForDetails.id, "Cancelled")
+                    }
+                    className="px-3 py-2 rounded-md border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-normal transition-colors cursor-pointer disabled:opacity-50"
                   >
                     Cancel Booking
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  disabled={updatingId === selectedBookingForDetails.id}
+                  onClick={() => handleDeleteBooking(selectedBookingForDetails.id)}
+                  className="inline-flex items-center gap-1 px-2.5 py-2 rounded-md border border-stone-200 text-stone-500 hover:text-rose-700 hover:bg-rose-50 text-xs font-normal transition-colors cursor-pointer disabled:opacity-50"
+                  title="Delete Booking"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
           </div>
         </div>
       )}
+
       {/* Slot Booking Modal */}
       <SlotBookingModal
         isOpen={isNewBookingModalOpen}
@@ -567,6 +783,7 @@ export default function BookingsManagementPage() {
         weeklySchedule={weeklySchedule}
         onBookingSuccess={() => {
           setIsNewBookingModalOpen(false);
+          fetchBookings();
         }}
       />
     </div>

@@ -18,7 +18,6 @@ import {
   Loader2,
   AlertCircle,
 } from "lucide-react";
-import { useAdmin } from "../AdminContext";
 import {
   WeeklySlotsModal,
   SlotBookingModal,
@@ -31,6 +30,7 @@ import {
   DateAvailabilityResponse,
   SlotAvailabilitySettings,
 } from "@/services/schedule.service";
+import { adminBookingsService, AdminBookingDto } from "@/services/bookings.service";
 
 const MONTH_NAMES = [
   "January",
@@ -58,7 +58,39 @@ const WEEKDAY_NAMES: DayOfWeek[] = [
 ];
 
 export default function ScheduleManagementPage() {
-  const { bookings } = useAdmin();
+  const [bookings, setBookings] = useState<AdminBookingDto[]>([]);
+  const [isLoadingBookings, setIsLoadingBookings] = useState(true);
+
+  const loadBookings = useCallback(async () => {
+    setIsLoadingBookings(true);
+    try {
+      const allBookings: AdminBookingDto[] = [];
+      let currentPage = 1;
+      let hasNext = true;
+
+      while (hasNext && currentPage <= 10) {
+        const res = await adminBookingsService.getBookings({
+          page: currentPage,
+          limit: 100,
+        });
+        if (res.data && res.data.length > 0) {
+          allBookings.push(...res.data);
+        }
+        hasNext = Boolean(res.meta?.pagination?.hasNextPage);
+        currentPage += 1;
+      }
+
+      setBookings(allBookings);
+    } catch (err) {
+      console.error("Failed to load dynamic bookings for schedule:", err);
+    } finally {
+      setIsLoadingBookings(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadBookings();
+  }, [loadBookings]);
 
   // Weekly Schedule State (Monday - Sunday)
   const [weeklySchedule, setWeeklySchedule] = useState<DayScheduleConfig[]>(
@@ -300,6 +332,8 @@ export default function ScheduleManagementPage() {
       if (b.date === iso || b.date.includes(iso)) return true;
       if (isToday && bDateLower.includes("today")) return true;
       if (isTomorrow && bDateLower.includes("tomorrow")) return true;
+      const parsed = new Date(b.date);
+      if (!isNaN(parsed.getTime()) && formatIsoDate(parsed) === iso) return true;
       return false;
     });
   };
@@ -543,26 +577,24 @@ export default function ScheduleManagementPage() {
                   key={idx}
                   type="button"
                   onClick={() => setSelectedDate(cell.date)}
-                  className={`min-h-[85px] sm:min-h-[100px] p-1.5 sm:p-2 rounded-md border text-left flex flex-col justify-between transition-all cursor-pointer ${
-                    cell.isSelected
+                  className={`min-h-[85px] sm:min-h-[100px] p-1.5 sm:p-2 rounded-md border text-left flex flex-col justify-between transition-all cursor-pointer ${cell.isSelected
                       ? "border-[#581c3c] bg-[#581c3c]/5 ring-1.5 ring-[#581c3c]"
                       : cell.isCurrentMonth
-                      ? "border-stone-200/90 bg-white hover:border-[#581c3c]/40 hover:bg-stone-50/50"
-                      : "border-stone-100 bg-stone-50/40 text-stone-300 opacity-60 hover:opacity-100"
-                  }`}
+                        ? "border-stone-200/90 bg-white hover:border-[#581c3c]/40 hover:bg-stone-50/50"
+                        : "border-stone-100 bg-stone-50/40 text-stone-300 opacity-60 hover:opacity-100"
+                    }`}
                 >
                   {/* Top Bar inside cell: Date number & indicators */}
                   <div className="flex items-center justify-between w-full">
                     <span
-                      className={`text-xs sm:text-sm font-medium rounded-full w-6 h-6 flex items-center justify-center transition-colors ${
-                        cell.isToday
+                      className={`text-xs sm:text-sm font-medium rounded-full w-6 h-6 flex items-center justify-center transition-colors ${cell.isToday
                           ? "bg-[#581c3c] text-white"
                           : cell.isSelected
-                          ? "text-[#581c3c] font-medium"
-                          : cell.isCurrentMonth
-                          ? "text-stone-800"
-                          : "text-stone-400"
-                      }`}
+                            ? "text-[#581c3c] font-medium"
+                            : cell.isCurrentMonth
+                              ? "text-stone-800"
+                              : "text-stone-400"
+                        }`}
                     >
                       {cell.date.getDate()}
                     </span>
@@ -587,14 +619,30 @@ export default function ScheduleManagementPage() {
                             {bookingCount} {bookingCount === 1 ? "Booking" : "Bookings"}
                           </span>
                         </div>
-                        {cell.bookings.slice(0, 1).map((b) => (
+                        {cell.bookings.slice(0, 2).map((b) => (
                           <div
                             key={b.id}
-                            className="text-[10px] text-stone-500 font-normal truncate hidden sm:block"
+                            className="text-[10px] text-stone-600 font-normal truncate hidden sm:flex items-center gap-1"
+                            title={`${b.clientName} • ${b.timeSlot} (${b.status})`}
                           >
-                            {b.clientName}
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${b.status === "Confirmed"
+                                  ? "bg-emerald-500"
+                                  : b.status === "Pending"
+                                    ? "bg-amber-500"
+                                    : b.status === "Completed"
+                                      ? "bg-blue-500"
+                                      : "bg-stone-400"
+                                }`}
+                            />
+                            <span className="truncate">{b.clientName}</span>
                           </div>
                         ))}
+                        {bookingCount > 2 && (
+                          <div className="text-[9px] text-[#581c3c] font-medium hidden sm:block">
+                            +{bookingCount - 2} more
+                          </div>
+                        )}
                       </div>
                     ) : (
                       cell.isCurrentMonth &&
@@ -641,19 +689,18 @@ export default function ScheduleManagementPage() {
                   {selectedDayName}
                 </span>
                 <span
-                  className={`px-2 py-0.5 rounded text-[11px] font-medium border ${
-                    isSelectedDateBlocked
+                  className={`px-2 py-0.5 rounded text-[11px] font-medium border ${isSelectedDateBlocked
                       ? "bg-rose-50 text-rose-800 border-rose-200"
                       : selectedDateAvailability?.isStoreOpen
-                      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                      : "bg-stone-100 text-stone-600 border-stone-200"
-                  }`}
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                        : "bg-stone-100 text-stone-600 border-stone-200"
+                    }`}
                 >
                   {isSelectedDateBlocked
                     ? "Day Blocked"
                     : selectedDateAvailability?.isStoreOpen
-                    ? "Open for Bookings"
-                    : "Day Off"}
+                      ? "Open for Bookings"
+                      : "Day Off"}
                 </span>
               </div>
               <h3 className="text-lg sm:text-xl font-medium font-serif text-stone-900 mt-1">
@@ -687,11 +734,10 @@ export default function ScheduleManagementPage() {
               <button
                 type="button"
                 onClick={handleToggleBlockSelectedDate}
-                className={`px-3 py-2 rounded-md text-xs font-medium border cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
-                  isSelectedDateBlocked
+                className={`px-3 py-2 rounded-md text-xs font-medium border cursor-pointer transition-colors inline-flex items-center gap-1.5 ${isSelectedDateBlocked
                     ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
                     : "bg-rose-50 border-rose-200 text-rose-800 hover:bg-rose-100"
-                }`}
+                  }`}
                 title={isSelectedDateBlocked ? "Unblock this date" : "Block this date"}
               >
                 <Ban className="w-3.5 h-3.5" />
@@ -703,9 +749,23 @@ export default function ScheduleManagementPage() {
             <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between text-xs text-stone-600 font-medium">
                 <span>Appointments ({selectedDayBookings.length})</span>
+                <button
+                  type="button"
+                  onClick={loadBookings}
+                  disabled={isLoadingBookings}
+                  className="text-[11px] text-[#581c3c] hover:underline font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isLoadingBookings ? "animate-spin" : ""}`} />
+                  <span>Sync</span>
+                </button>
               </div>
 
-              {selectedDayBookings.length > 0 ? (
+              {isLoadingBookings && bookings.length === 0 ? (
+                <div className="p-4 rounded-md bg-stone-50 border border-stone-200/80 flex items-center justify-center gap-2 text-xs text-stone-500">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#581c3c]" />
+                  <span>Loading appointments...</span>
+                </div>
+              ) : selectedDayBookings.length > 0 ? (
                 <div className="space-y-2.5 max-h-[220px] overflow-y-auto pr-1">
                   {selectedDayBookings.map((b) => (
                     <div
@@ -718,13 +778,12 @@ export default function ScheduleManagementPage() {
                           {b.clientName}
                         </span>
                         <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
-                            b.status === "Confirmed"
+                          className={`px-2 py-0.5 rounded text-[10px] font-medium border ${b.status === "Confirmed"
                               ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                               : b.status === "Pending"
-                              ? "bg-amber-50 text-amber-800 border-amber-200"
-                              : "bg-stone-100 text-stone-600 border-stone-200"
-                          }`}
+                                ? "bg-amber-50 text-amber-800 border-amber-200"
+                                : "bg-stone-100 text-stone-600 border-stone-200"
+                            }`}
                         >
                           {b.status}
                         </span>
@@ -790,11 +849,10 @@ export default function ScheduleManagementPage() {
                   {selectedDateAvailability.slots.map((slot) => (
                     <div
                       key={slot.id}
-                      className={`p-2 rounded-md border flex items-center justify-between text-xs transition-colors ${
-                        slot.isAvailable
+                      className={`p-2 rounded-md border flex items-center justify-between text-xs transition-colors ${slot.isAvailable
                           ? "border-stone-200 bg-white"
                           : "border-stone-200/60 bg-stone-50/80 text-stone-400"
-                      }`}
+                        }`}
                     >
                       <div>
                         <div className={`font-medium ${slot.isAvailable ? "text-stone-800" : "text-stone-500"}`}>
@@ -867,11 +925,10 @@ export default function ScheduleManagementPage() {
               <button
                 type="button"
                 onClick={() => setMorningSlotActive(!morningSlotActive)}
-                className={`px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium cursor-pointer transition-colors ${
-                  morningSlotActive
+                className={`px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium cursor-pointer transition-colors ${morningSlotActive
                     ? "bg-emerald-600 text-white"
                     : "bg-stone-200 text-stone-600"
-                }`}
+                  }`}
               >
                 {morningSlotActive ? "Active" : "Paused"}
               </button>
@@ -890,11 +947,10 @@ export default function ScheduleManagementPage() {
               <button
                 type="button"
                 onClick={() => setAfternoonSlotActive(!afternoonSlotActive)}
-                className={`px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium cursor-pointer transition-colors ${
-                  afternoonSlotActive
+                className={`px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium cursor-pointer transition-colors ${afternoonSlotActive
                     ? "bg-emerald-600 text-white"
                     : "bg-stone-200 text-stone-600"
-                }`}
+                  }`}
               >
                 {afternoonSlotActive ? "Active" : "Paused"}
               </button>
@@ -913,11 +969,10 @@ export default function ScheduleManagementPage() {
               <button
                 type="button"
                 onClick={() => setEveningSlotActive(!eveningSlotActive)}
-                className={`px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium cursor-pointer transition-colors ${
-                  eveningSlotActive
+                className={`px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium cursor-pointer transition-colors ${eveningSlotActive
                     ? "bg-emerald-600 text-white"
                     : "bg-stone-200 text-stone-600"
-                }`}
+                  }`}
               >
                 {eveningSlotActive ? "Active" : "Paused"}
               </button>
@@ -1023,11 +1078,10 @@ export default function ScheduleManagementPage() {
             <button
               type="button"
               onClick={() => setEmergencyHomeVisitActive(!emergencyHomeVisitActive)}
-              className={`mt-2 px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors self-start ${
-                emergencyHomeVisitActive
+              className={`mt-2 px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors self-start ${emergencyHomeVisitActive
                   ? "bg-emerald-600 text-white"
                   : "bg-stone-200 text-stone-600"
-              }`}
+                }`}
             >
               {emergencyHomeVisitActive ? "Active" : "Off"}
             </button>
@@ -1053,6 +1107,7 @@ export default function ScheduleManagementPage() {
         onBookingSuccess={() => {
           showToast("Appointment slot booked and added to schedule.");
           loadDateAvailability(selectedDate);
+          loadBookings();
         }}
       />
     </div>

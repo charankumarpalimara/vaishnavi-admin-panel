@@ -15,6 +15,7 @@ import {
   ExternalLink,
   X,
   User,
+  Users,
   LogOut,
   Image as ImageIcon,
 } from "lucide-react";
@@ -54,6 +55,13 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       href: "/admin/bookings",
       icon: Calendar,
       badge: stats.pending > 0 ? `${stats.pending} new` : null,
+      exact: false,
+    },
+    {
+      name: "Customers & Users",
+      href: "/admin/users",
+      icon: Users,
+      badge: null,
       exact: false,
     },
     {

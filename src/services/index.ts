@@ -5,3 +5,5 @@ export * from "./services.service";
 export * from "./schedule.service";
 export * from "./banners.service";
 export * from "./upload.service";
+export * from "./users.service";
+export * from "./bookings.service";
