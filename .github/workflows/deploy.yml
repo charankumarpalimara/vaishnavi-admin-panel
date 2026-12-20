@@ -29,7 +29,7 @@ jobs:
           cache: npm
 
       - name: Install Dependencies
-        run: npm ci --include=dev
+        run: npm install --include=dev --no-audit --no-fund
 
       - name: Build React Application
         run: npm run build
@@ -50,7 +50,7 @@ jobs:
             git pull --ff-only origin main
 
             echo "Installing dependencies..."
-            npm ci --include=dev
+            npm install --include=dev --no-audit --no-fund
 
             echo "Building admin panel..."
             npm run build --workspace=admin
